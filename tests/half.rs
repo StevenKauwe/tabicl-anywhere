@@ -116,15 +116,16 @@ fn members_one_at_a_time() {
     let clf = Classifier::open(&whole).unwrap();
     let want = clf.predict_proba(&m, &mut IclWeights::Resident, &xt, nt, &PredictOpts::default(), &Stats::default()).unwrap();
     let mut sums = vec![0.0f64; want.len()];
-    for i in 0..3 {
+    assert_eq!(clf.members.len(), o.n_estimators);
+    for (i, member) in clf.members.iter().enumerate() {
         let one = fitted(|s| fit_classifier_on(&m, &x, &y, n, h, s, &ClassifierOpts { only: Some(vec![i]), ..o.clone() }, &[]).unwrap());
         let c1 = Classifier::open(&one).unwrap();
         assert_eq!(c1.members.len(), 1);
-        assert_eq!(c1.members[0], clf.members[i]);
+        assert_eq!(&c1.members[0], member);
         let part = c1.logit_sums(&m, &mut IclWeights::Resident, &xt, nt, &PredictOpts::default(), &Stats::default()).unwrap();
         sums.iter_mut().zip(&part).for_each(|(a, b)| *a += b);
     }
-    finish_proba(&mut sums, clf.classes, 3, clf.temperature);
+    finish_proba(&mut sums, clf.classes, o.n_estimators, clf.temperature);
     assert_eq!(sums, want, "one member at a time must give identical probabilities");
     let o = ClassifierOpts { only: Some(vec![7]), ..o };
     assert!(fit_classifier_on(&m, &x, &y, n, h, Box::new(MemStore::new()), &o, &[]).is_err());

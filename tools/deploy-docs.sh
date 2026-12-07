@@ -8,19 +8,23 @@
 # If site/weights holds no parts (a fresh clone without fixtures/ or checkpoints), docs/weights is left as it is.
 set -e
 cd "$(dirname "$0")/.."
-if [ "$1" = "--no-build" ]; then shift; else sh tools/build-site.sh "$@"; fi
+if [ "${1:-}" = "--no-build" ]; then shift; else sh tools/build-site.sh "$@"; fi
 
 for f in site/index.html site/page.html site/app.js site/worker.js \
          site/pkg/tabicl_anywhere_wasm.js site/pkg/tabicl_anywhere_wasm_bg.wasm site/pkg/tabicl_anywhere_wasm_relaxed.wasm \
-         site/pkg/tabicl_anywhere_wasm_scalar.wasm site/weights/LICENSE-TabICL.txt; do
+         site/pkg/tabicl_anywhere_wasm_scalar.wasm site/pkg/tabicl_anywhere_wasm_relaxed.js \
+         site/pkg/tabicl_anywhere_wasm_scalar.js site/weights/LICENSE-TabICL.txt; do
   [ -f "$f" ] || { echo "missing $f" >&2; exit 1; }
 done
 
 mkdir -p docs/pkg docs/weights
 for f in index.html page.html app.js worker.js; do cp site/$f docs/$f; done
 rm -f docs/pkg/*
-# one glue file and the engine's three builds (a visitor's browser downloads only one of them; site/worker.js)
-cp site/pkg/tabicl_anywhere_wasm.js site/pkg/tabicl_anywhere_wasm_bg.wasm site/pkg/tabicl_anywhere_wasm_relaxed.wasm site/pkg/tabicl_anywhere_wasm_scalar.wasm docs/pkg/
+# Three matched glue/engine pairs; a visitor downloads only the one selected by site/worker.js.
+for f in tabicl_anywhere_wasm.js tabicl_anywhere_wasm_bg.wasm tabicl_anywhere_wasm_relaxed.js \
+         tabicl_anywhere_wasm_relaxed.wasm tabicl_anywhere_wasm_scalar.js tabicl_anywhere_wasm_scalar.wasm; do
+  cp "site/pkg/$f" "docs/pkg/$f"
+done
 cp site/weights/LICENSE-TabICL.txt docs/weights/
 for kind in classifier regressor; do
   if ls site/weights/$kind-v2-half.*.bin >/dev/null 2>&1; then

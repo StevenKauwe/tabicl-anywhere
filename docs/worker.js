@@ -12,7 +12,7 @@
 // Messages in:  { id, op, ...arguments }
 // Messages out: { id, ok: true, result }  or  { id, ok: false, error, fatal }
 //               (fatal: this worker's engine is no longer usable, e.g. it ran out of memory; start a new one)
-import init, * as engine from "./pkg/tabicl_anywhere_wasm.js";
+let engine; // the glue module that successfully initialized this worker
 
 let started = null;
 let build = null; // which of BUILDS is running
@@ -31,6 +31,18 @@ export const BUILDS = {
   simd: "tabicl_anywhere_wasm_bg.wasm", // four numbers at a time
   scalar: "tabicl_anywhere_wasm_scalar.wasm", // one number at a time: about 3 times slower, for old browsers
 };
+const glue = {
+  relaxed: () => import("./pkg/tabicl_anywhere_wasm_relaxed.js"),
+  simd: () => import("./pkg/tabicl_anywhere_wasm.js"),
+  scalar: () => import("./pkg/tabicl_anywhere_wasm_scalar.js"),
+};
+
+async function loadEngine(name, source) {
+  const module = await glue[name]();
+  await module.default({ module_or_path: source });
+  engine = module;
+}
+
 const v128zero = [0xfd, 0x0c, ...new Array(16).fill(0)]; // v128.const 0
 /** A module with one function, `() -> ()`, whose body (after its empty list of locals) is `code`. */
 function probe(code) {
@@ -56,20 +68,20 @@ export function usableBuilds(validate = (b) => WebAssembly.validate(b)) {
  * address of this script forces one build (the page passes on its own `?engine=`, for trying them out).
  */
 export function boot(source) {
-  if (!started) started = source ? init({ module_or_path: source }).then(() => { build = "given"; }) : bootBest();
+  if (!started) started = source ? loadEngine("simd", source).then(() => { build = "given"; }) : bootBest();
   return started;
 }
 
 async function bootBest() {
   let forced = null;
   try { forced = new URL(import.meta.url).searchParams.get("engine"); } catch { /* no address */ }
-  const list = forced && BUILDS[forced] ? [forced] : usableBuilds();
+  const list = forced && Object.prototype.hasOwnProperty.call(BUILDS, forced) ? [forced] : usableBuilds();
   if (!list.length) throw new Error("this browser accepts none of the engine's builds: it is too old for WebAssembly as this page uses it");
   const tried = [];
   // normally the first works; the others are a safety net (each is only fetched if the one before failed)
   for (const name of list) {
     try {
-      await init({ module_or_path: new URL(`./pkg/${BUILDS[name]}`, import.meta.url) });
+      await loadEngine(name, new URL(`./pkg/${BUILDS[name]}`, import.meta.url));
       build = name;
       return;
     } catch (e) {
