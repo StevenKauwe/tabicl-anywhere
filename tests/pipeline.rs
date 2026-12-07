@@ -223,10 +223,11 @@ fn members_fitted_apart_add_up_exactly() {
     let clf = Classifier::open(&whole).unwrap();
     let want = clf.predict_proba(&m, &mut IclWeights::Resident, &t.xt, t.nt, &PredictOpts::default(), &Stats::default()).unwrap();
     let mut sums = vec![0.0f64; want.len()];
-    for i in 0..o.n_estimators {
+    assert_eq!(clf.members.len(), o.n_estimators);
+    for (i, member) in clf.members.iter().enumerate() {
         let one = bytes_bundle(fit_mem(&m, &t, &ClassifierOpts { only: Some(vec![i]), ..o.clone() }, &[]));
         let c1 = Classifier::open(&one).unwrap();
-        assert_eq!(c1.members, vec![clf.members[i].clone()]);
+        assert_eq!(c1.members.as_slice(), std::slice::from_ref(member));
         let part = c1.logit_sums(&m, &mut IclWeights::Resident, &t.xt, t.nt, &PredictOpts::default(), &Stats::default()).unwrap();
         sums.iter_mut().zip(&part).for_each(|(a, b)| *a += b);
     }

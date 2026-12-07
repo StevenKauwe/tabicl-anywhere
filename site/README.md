@@ -11,7 +11,7 @@ browser. No server, no framework, no build step for the page itself.
 | `index.html` | 20 KB | `page.html` wrapped as a complete document. Generated: edit `page.html`, then run `tools/build-site.sh` |
 | `app.js` | 69 KB | the page's logic (one module) |
 | `worker.js` | 10 KB | one engine on a background thread; the page starts several, and one more for the graphics card |
-| `pkg/tabicl_anywhere_wasm.js` | 75 KB | glue for the engine (generated) |
+| `pkg/tabicl_anywhere_wasm.js`, `pkg/tabicl_anywhere_wasm_relaxed.js`, `pkg/tabicl_anywhere_wasm_scalar.js` | ~75 KB each | generated glue matched to each engine; only the selected one is loaded |
 | `pkg/tabicl_anywhere_wasm_relaxed.wasm` | 2.23 MB (0.56 MB compressed) | the engine with relaxed SIMD, for browsers that accept it: Chrome and Edge among others (generated) |
 | `pkg/tabicl_anywhere_wasm_bg.wasm` | 1.85 MB (0.51 MB compressed) | the engine with plain SIMD, for Safari and so every browser on iPhone and iPad (generated) |
 | `pkg/tabicl_anywhere_wasm_scalar.wasm` | 1.39 MB (0.40 MB compressed) | the engine without SIMD, for browsers from before about 2023; 3 times slower (generated) |
@@ -20,7 +20,7 @@ browser. No server, no framework, no build step for the page itself.
 | `weights/LICENSE-TabICL.txt` | 2 KB | the licence the weights are redistributed under (also shown in the page footer) |
 | `.nojekyll` | 0 | tells GitHub Pages to serve the folder as it is |
 
-Each browser downloads only one of the three engine files: the worker asks the browser (with
+Each browser downloads only one of the three engine/glue pairs: the worker asks the browser (with
 `WebAssembly.validate` on two tiny test modules) which instructions it accepts, because a browser refuses a whole
 engine file over one instruction it does not know. `?engine=relaxed`, `simd` or `scalar` in the address forces one.
 On a phone or tablet that does not report its memory (every iPhone and iPad) the page plans for 1 GB and so runs
@@ -77,7 +77,9 @@ app.js
 worker.js
 pkg/tabicl_anywhere_wasm.js
 pkg/tabicl_anywhere_wasm_bg.wasm
+pkg/tabicl_anywhere_wasm_relaxed.js
 pkg/tabicl_anywhere_wasm_relaxed.wasm
+pkg/tabicl_anywhere_wasm_scalar.js
 pkg/tabicl_anywhere_wasm_scalar.wasm
 weights/classifier-v2-half.json
 weights/classifier-v2-half.00.bin   weights/classifier-v2-half.01.bin

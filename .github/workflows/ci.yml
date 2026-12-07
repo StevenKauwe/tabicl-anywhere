@@ -79,9 +79,16 @@ jobs:
       - name: Build the engine for the browser and for Node
         run: tools/build-wasm.sh
       - name: The committed page runs the same engine that was just built
-        run: for f in site/pkg/*.wasm; do cmp "$f" "docs/pkg/${f##*/}" || echo "::warning::docs/pkg is not the engine built from this commit; run tools/deploy-docs.sh"; done
+        run: for f in site/pkg/*.wasm site/pkg/*.js; do cmp "$f" "docs/pkg/${f##*/}" || echo "::warning::docs/pkg is not the engine built from this commit; run tools/deploy-docs.sh"; done
       - name: Engine against the reference, under Node (each of the three builds)
         run: for b in simd relaxed scalar; do node tools/test-wasm.cjs $b; done
+      - name: Browser loader uses matching engine and glue (all variants and fallback)
+        run: |
+          for dir in site docs; do
+            for build in simd relaxed scalar fallback; do
+              node tools/test-wasm-loader.mjs "$build" "$dir"
+            done
+          done
       - name: The page's own logic, under Node
         run: |
           cargo build --release
