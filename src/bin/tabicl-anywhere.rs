@@ -15,6 +15,10 @@
 //!   tabicl-anywhere keygen KEYFILE                                     write a new random 32-byte key (hex)
 //!   tabicl-anywhere seal model.tirs model.sealed KEYFILE               encrypt a fitted model; predict reads it with --key
 //!
+//! Experimental grouped regression, with four independent group splits:
+//!
+//!   tabicl-anywhere group-intervals WEIGHTS TRAIN.csv DEPENDENCE.csv CALIBRATION.csv QUERY.csv --target Y --group ID
+//!
 //! Timing on already-numeric tables (no preprocessing, one ensemble member):
 //!
 //!   tabicl-anywhere bench-synth ROWS TEST FEATURES CLASSES table.tirs
@@ -38,7 +42,7 @@ fn rss_mb() -> (f64, f64) {
     (get("VmHWM:"), get("VmRSS:"))
 }
 
-const USAGE: &str = "usage: tabicl-anywhere convert|split|join|fit|predict|keygen|seal|bench-...   (see the top of src/bin/tabicl-anywhere.rs)";
+const USAGE: &str = "usage: tabicl-anywhere convert|split|join|fit|predict|group-intervals|keygen|seal|bench-...   (see the top of src/bin/tabicl-anywhere.rs)";
 
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
@@ -77,12 +81,16 @@ fn accel(args: &[String]) -> std::io::Result<tabicl_anywhere::fit::Accel> {
     card
 }
 
+#[path = "tabicl-anywhere/group_intervals.rs"]
+mod group_intervals;
+
 fn main() -> std::io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(t) = flag(&args, "--threads") {
         rayon::ThreadPoolBuilder::new().num_threads(t.parse().expect("--threads N")).build_global().unwrap();
     }
     match args.first().map(|s| s.as_str()) {
+        Some("group-intervals") => group_intervals::run(&args[1..])?,
         Some("bench-synth") => {
             let n: Vec<usize> = args[1..5].iter().map(|a| a.parse().expect("a number")).collect();
             let (rows, test, feats, classes) = (n[0], n[1], n[2], n[3]);
