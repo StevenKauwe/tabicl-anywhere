@@ -10,7 +10,7 @@ set -e
 cd "$(dirname "$0")/.."
 if [ "${1:-}" = "--no-build" ]; then shift; else sh tools/build-site.sh "$@"; fi
 
-for f in site/index.html site/page.html site/app.js site/worker.js \
+for f in site/index.html site/page.html site/app.js site/csv.js site/worker.js \
          site/pkg/tabicl_anywhere_wasm.js site/pkg/tabicl_anywhere_wasm_bg.wasm site/pkg/tabicl_anywhere_wasm_relaxed.wasm \
          site/pkg/tabicl_anywhere_wasm_scalar.wasm site/pkg/tabicl_anywhere_wasm_relaxed.js \
          site/pkg/tabicl_anywhere_wasm_scalar.js site/weights/LICENSE-TabICL.txt; do
@@ -18,7 +18,7 @@ for f in site/index.html site/page.html site/app.js site/worker.js \
 done
 
 mkdir -p docs/pkg docs/weights
-for f in index.html page.html app.js worker.js; do cp site/$f docs/$f; done
+for f in index.html page.html app.js csv.js worker.js; do cp site/$f docs/$f; done
 rm -f docs/pkg/*
 # Three matched glue/engine pairs; a visitor downloads only the one selected by site/worker.js.
 for f in tabicl_anywhere_wasm.js tabicl_anywhere_wasm_bg.wasm tabicl_anywhere_wasm_relaxed.js \

@@ -92,6 +92,7 @@ jobs:
       - name: The page's own logic, under Node
         run: |
           cargo build --release
+          node tools/test-compact-context.mjs
           node tools/test-site.mjs
 
   msrv:

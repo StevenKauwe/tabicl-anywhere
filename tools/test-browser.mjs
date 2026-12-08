@@ -163,6 +163,18 @@ try {
   await page.waitForFunction(() => document.querySelectorAll("#models li").length === 1);
   check(true, "a model can be deleted, with an in-page confirmation");
 
+  // Use the public controls rather than injecting a preselected table into the worker.
+  await page.click("#sample");
+  await page.waitForFunction(() => !document.getElementById("context-option").hidden);
+  await page.$eval("#compact-context", e => e.closest("details").open = true);
+  check(!await page.$eval("#compact-context", e => e.checked), "compact context is opt-in");
+  await page.select("#members", "1");
+  await page.click("#compact-context");
+  check(/128 of 150/.test(await text(page, "#estimate")) && await page.$eval("#members", e=>e.value) === "1", "quick estimate uses the selected rows and keeps the member count");
+  await page.click("#fit");
+  await page.waitForFunction(() => /128 of 150 rows \(class-balanced\)/.test(document.querySelector("#models").textContent), { timeout: 120000 });
+  check(true, "a real browser fit records the selected count in the model list");
+
   // layout: no sideways scrolling at phone width, in both themes
   for (const [w, scheme] of [[390, "light"], [390, "dark"], [1100, "dark"]]) {
     await page.setViewport({ width: w, height: 800 });

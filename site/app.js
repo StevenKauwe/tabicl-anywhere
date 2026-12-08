@@ -2,6 +2,9 @@
 // fetching and joining the weight parts, browser storage, the pool of workers, fitting and predicting member
 // by member) and is also run under Node by tools/test-site.mjs; the second half wires it to the page.
 
+import { COMPACT_ROWS, csvCell, parseCsv } from "./csv.js";
+export { parseCsv };
+
 // =====================================================================================================
 // Estimates
 // =====================================================================================================
@@ -585,7 +588,7 @@ export async function fitModel(engine, store, { kind, weightsBlob, table, kv = "
   }
   return {
     entry: {
-      id, name, kind, target, kv, members, bytes, rows: table.rows, features: table.features, classes: table.classes, labels: table.labels, schema: table.schema,
+      id, name, kind, target, kv, members, bytes, rows: table.rows, ...(table.sourceRows > table.rows ? { sourceRows: table.sourceRows } : {}), features: table.features, classes: table.classes, labels: table.labels, schema: table.schema,
       created: now, expires: expiresDays > 0 ? now + expiresDays * 864e5 : 0,
     },
     stats: { ...stats, ms: performance.now() - started, workers: Math.min(workers, Math.max(1, members - stats.onCard)) },
@@ -643,8 +646,6 @@ export async function predictModel(engine, store, { model, weightsBlob, x, rows,
 // Results as CSV
 // =====================================================================================================
 
-const csvCell = (s) => (/[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-
 /** The same columns the command line prints. */
 export function resultsCsv(model, result, rows) {
   const lines = [];
@@ -667,22 +668,6 @@ export function resultsCsv(model, result, rows) {
 // =====================================================================================================
 // The example table, and rows to try predicting
 // =====================================================================================================
-
-/** Split CSV text into rows of fields the way the engine does (src/csv.rs): quotes with doubled quotes inside, newlines in quotes. */
-export function parseCsv(text) {
-  const rows = [];
-  let row = [], field = "", quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '"' && quoted && text[i + 1] === '"') { field += '"'; i++; }
-    else if (c === '"') quoted = !quoted;
-    else if (c === "," && !quoted) { row.push(field); field = ""; }
-    else if (c === "\n" && !quoted) { row.push(field); rows.push(row); row = []; field = ""; }
-    else if (c !== "\r" || quoted) field += c;
-  }
-  if (field || row.length) { row.push(field); rows.push(row); }
-  return rows.filter((r) => !(r.length === 1 && r[0] === ""));
-}
 
 export const SEEDLING_COLUMNS = ["light_hours", "water_ml", "soil", "temperature_c", "outcome"];
 
@@ -1007,6 +992,7 @@ function startPage() {
   const targetColumn = () => state.info.columns[Number($("target").value)];
 
   function targetChanged() {
+    $("compact-context").checked = false;
     const c = targetColumn();
     const numberOk = c.numeric && c.missing === 0;
     $("kind-regressor").disabled = !numberOk;
@@ -1023,7 +1009,11 @@ function startPage() {
   function currentPlan() {
     const c = targetColumn();
     const kind = currentKind();
-    const table = { rows: state.info.rows, features: usefulColumns(state.info, Number($("target").value)), classes: kind === "classifier" ? c.distinct : 0, kv: $("precision").value };
+    const canCompact = kind === "classifier" && c.missing === 0 && c.distinct >= 2 && c.distinct <= COMPACT_ROWS && state.info.rows > COMPACT_ROWS;
+    $("context-option").hidden = !canCompact;
+    if (!canCompact) $("compact-context").checked = false;
+    const contextLimit = canCompact && $("compact-context").checked ? COMPACT_ROWS : 0;
+    const table = { rows: contextLimit || state.info.rows, features: usefulColumns(state.info, Number($("target").value)), classes: kind === "classifier" ? c.distinct : 0, kv: $("precision").value };
     const env = { cores, deviceMemoryGB, rate: state.rate, adjust: state.adjust };
     const choice = $("device").value;
     // decided first for the default number of members, then again for the number chosen
@@ -1040,14 +1030,15 @@ function startPage() {
       $("members").value = String(defaultMembers(table, inPage() ? { ...env, cores: 1 } : { ...env, card: onCard ? cardOpts() : null }));
     }
     const members = Number($("members").value);
-    return { kind, table, members, ...decide(members), target: c };
+    return { kind, table, members, contextLimit, ...decide(members), target: c };
   }
 
   function refreshEstimate() {
     if (!state.info) return;
-    const { kind, table, members, workers, est, estCard, useCard, why, target } = currentPlan();
+    const { kind, table, members, contextLimit, workers, est, estCard, useCard, why, target } = currentPlan();
     const lines = [];
     const problems = [];
+    if (contextLimit) lines.push(`Fitting ${contextLimit} of ${state.info.rows.toLocaleString()} training rows, balanced across the categories. Estimates below use this smaller context.`);
     const s = members === 1 ? "" : "s";
     if (useCard) lines.push(`Fitting ${members} member${s} on the graphics card (${state.card.name}), one after another, should take ${formatDuration(estCard.seconds)} and use about ${formatBytes(WEIGHTS_MEMORY + est.memberBytes)} of memory and up to 0.8 GB of graphics memory. The graphics card is used because ${why}; on the processor it would take ${formatDuration(est.seconds)}.`);
     else lines.push(`Fitting ${members} member${s} on ${workers} processor thread${workers === 1 ? "" : "s"} should take ${formatDuration(est.seconds)} and use about ${formatBytes(est.memoryBytes)} of memory while it runs. The processor is used because ${why}${estCard ? `; the graphics card would take ${formatDuration(estCard.seconds)}` : ""}.`);
@@ -1059,7 +1050,7 @@ function startPage() {
       problems.push(`This is a large table for a browser: ${over}. You can continue; expect the time and memory shown above, and keep this tab open and in front while it works.`);
     }
     if (kind === "classifier" && target.distinct < 2) problems.push("The column to predict has only one value, so there is nothing to learn.");
-    if (kind === "classifier" && target.distinct > table.rows / 2 && target.distinct > 10) problems.push(`The column to predict has ${target.distinct} different values in ${table.rows} rows. If it is a number, choose "A number" below; if it is an identifier, pick another column.`);
+    if (kind === "classifier" && target.distinct > state.info.rows / 2 && target.distinct > 10) problems.push(`The column to predict has ${target.distinct} different values in ${state.info.rows} rows. If it is a number, choose "A number" below; if it is an identifier, pick another column.`);
     if (target.missing > 0) problems.push(`The column to predict has ${target.missing} empty cell${target.missing === 1 ? "" : "s"}; remove those rows first.`);
     if (est.memoryBytes > deviceMemoryGB * 1e9 * 0.75 && !est.refuse) problems.push(`That is a lot of memory for this device${navigator.deviceMemory ? ` (the browser reports about ${deviceMemoryGB} GB)` : handheld ? " (a phone or tablet allows a web page far less memory than a computer does, and may close the tab)" : ""}. Fewer members or fewer rows will need less.`);
     if (state.quotaLeft != null && est.storageBytes > state.quotaLeft) problems.push(`The browser has only about ${formatBytes(state.quotaLeft)} of storage left for this site, less than the fitted model needs. Delete a stored model first, or choose fewer members.`);
@@ -1095,7 +1086,7 @@ function startPage() {
       if (state.cancelled) throw new Error("stopped");
       say(status, inPage() ? `Fitting now. The page will not respond until it is done (${formatDuration(plan.est.seconds)}).` : "Reading the table.");
       if (inPage()) await new Promise((r) => setTimeout(r, 50)); // let that message appear first
-      const table = await state.engine.call(await state.engine.first(), "table", { text: state.csv, target: plan.target.name, regression: plan.kind === "regressor", estimators: plan.members });
+      const table = await state.engine.call(await state.engine.first(), "table", { text: state.csv, target: plan.target.name, regression: plan.kind === "regressor", estimators: plan.members, contextLimit: plan.contextLimit, columnInfo: plan.contextLimit ? state.info.columns : undefined });
       const workers = Math.min(plan.workers, table.members);
       const useCard = plan.useCard && !!state.card;
       const sized = { ...plan.table, rows: table.rows, features: table.features, classes: table.classes, members: table.members };
@@ -1210,7 +1201,7 @@ function startPage() {
           ),
           el("span", { class: "model-size" }, formatBytes(m.bytes)),
         ),
-        el("p", { class: "model-facts" }, `Predicts "${m.target}" (${m.kind === "regressor" ? "a number" : `${m.classes} classes`}) from ${m.features} column${m.features === 1 ? "" : "s"}; learned from ${m.rows.toLocaleString()} rows with ${m.members} member${m.members === 1 ? "" : "s"}; made ${day(m.created)}.`),
+        el("p", { class: "model-facts" }, `Predicts "${m.target}" (${m.kind === "regressor" ? "a number" : `${m.classes} classes`}) from ${m.features} column${m.features === 1 ? "" : "s"}; learned from ${m.rows.toLocaleString()}${m.sourceRows ? ` of ${m.sourceRows.toLocaleString()} rows (class-balanced)` : " rows"} with ${m.members} member${m.members === 1 ? "" : "s"}; made ${day(m.created)}.`),
         el("div", { class: "model-actions" }, expiry, el("button", { type: "button", "data-busy-off": true, onclick: () => { confirmRow.hidden = false; } }, "Delete"), confirmRow),
       );
     }));
@@ -1373,6 +1364,7 @@ function startPage() {
   drop.addEventListener("drop", (ev) => readFile(ev.dataTransfer.files[0], useCsv));
   $("target").addEventListener("change", targetChanged);
   for (const id of ["kind-classifier", "kind-regressor", "precision", "device"]) $(id).addEventListener("change", () => { state.membersTouched = false; refreshEstimate(); });
+  $("compact-context").addEventListener("change", refreshEstimate);
   $("members").addEventListener("change", () => { state.membersTouched = true; refreshEstimate(); });
   $("fit").addEventListener("click", fit);
   $("cancel").addEventListener("click", cancel);

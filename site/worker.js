@@ -12,6 +12,8 @@
 // Messages in:  { id, op, ...arguments }
 // Messages out: { id, ok: true, result }  or  { id, ok: false, error, fatal }
 //               (fatal: this worker's engine is no longer usable, e.g. it ran out of memory; start a new one)
+import { COMPACT_ROWS, compactClassCsv } from "./csv.js";
+
 let engine; // the glue module that successfully initialized this worker
 
 let started = null;
@@ -140,11 +142,21 @@ const ops = {
   },
 
   /** Read a training table: numbers, target, schema, and how many ensemble members it really supports. */
-  table({ text, target, regression, estimators }) {
-    const t = new engine.Table(text, target, regression);
+  table({ text, target, regression, estimators, contextLimit = 0, columnInfo }) {
+    if (contextLimit !== 0 && (regression || contextLimit !== COMPACT_ROWS)) throw new Error("compact context is only available for classification at 128 rows");
+    const compact = contextLimit ? compactClassCsv(text, target, contextLimit) : null;
+    if (compact && compact.sourceRows > contextLimit) {
+      // A rare text cell may be the only evidence that an otherwise number-looking column is categorical.
+      // Never silently fit a schema that would refuse that type at prediction. Reuse the upload summary.
+      const full = columnInfo ?? JSON.parse(engine.describeCsv(text)).columns;
+      const subset = JSON.parse(engine.describeCsv(compact.text)).columns;
+      const j = full.findIndex((c, i) => c.name !== target && !c.numeric && subset[i]?.numeric);
+      if (j >= 0) throw new Error(`Quick fit omitted the text examples in "${full[j].name}". Turn off Quick fit to use all rows.`);
+    }
+    const t = new engine.Table(compact ? compact.text : text, target, regression);
     try {
       const x = t.x, y = regression ? t.yNumbers : t.yClasses;
-      const result = { rows: t.rows, features: t.features, classes: t.classes, labels: JSON.parse(t.labels), schema: t.schema, members: t.members(estimators), x, y };
+      const result = { rows: t.rows, sourceRows: compact?.sourceRows ?? t.rows, features: t.features, classes: t.classes, labels: JSON.parse(t.labels), schema: t.schema, members: t.members(estimators), x, y };
       return { result, transfer: [x.buffer, y.buffer] };
     } finally {
       t.free();
