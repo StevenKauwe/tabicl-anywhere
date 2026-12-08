@@ -72,6 +72,14 @@ seed works (the tests read every number they compare from the fixture itself). A
 classes needs `nocache`, as the reference cannot cache those. The copies of `table-b`, `many-a`, `reg-a` and
 `reg-b` in `tests/data` are these fixtures.
 
+For regression fixtures, use the reference with [upstream variance fix #189](https://github.com/soda-inria/tabicl/pull/189)
+(commit `f8bfc761d736ab2cd4cc20334454a443bdcf2c07` or a release containing it). Regenerate any local regression
+fixtures made with an older reference. Only the `variance` tensors of the four committed regression fixtures
+were corrected: the previous reference stored `old = scale * variance_standardized + mean`, so
+`(old - mean) * scale` recovers `scale² * variance_standardized` to the precision of the saved snapshots.
+The mean and population standard deviation are computed on the stored training targets narrowed to float32,
+as when fitting. Inputs, weights and other summaries are unchanged.
+
 To regenerate the tiny test data in `tests/data`:
 
 ```
