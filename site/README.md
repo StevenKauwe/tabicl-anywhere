@@ -10,6 +10,7 @@ browser. No server, no framework, no build step for the page itself.
 | `page.html` | 19 KB | the page, without `<html>`/`<head>`/`<body>` (hosts such as Claude artifacts add their own) |
 | `index.html` | 20 KB | `page.html` wrapped as a complete document. Generated: edit `page.html`, then run `tools/build-site.sh` |
 | `app.js` | 69 KB | the page's logic (one module) |
+| `csv.js` | ~3 KB | shared CSV parser and optional compact classification-context selection |
 | `worker.js` | 10 KB | one engine on a background thread; the page starts several, and one more for the graphics card |
 | `pkg/tabicl_anywhere_wasm.js`, `pkg/tabicl_anywhere_wasm_relaxed.js`, `pkg/tabicl_anywhere_wasm_scalar.js` | ~75 KB each | generated glue matched to each engine; only the selected one is loaded |
 | `pkg/tabicl_anywhere_wasm_relaxed.wasm` | 2.23 MB (0.56 MB compressed) | the engine with relaxed SIMD, for browsers that accept it: Chrome and Edge among others (generated) |
@@ -74,6 +75,7 @@ Publish `page.html` as the page, and these files alongside it at the same relati
 
 ```
 app.js
+csv.js
 worker.js
 pkg/tabicl_anywhere_wasm.js
 pkg/tabicl_anywhere_wasm_bg.wasm
@@ -156,3 +158,18 @@ python3 tools/test-webkit.py   # the real page in WebKit (Safari's engine), via 
 node tools/test-card-browser.mjs --ui   # card against processor in a Chromium window (the real card), fits and
                                         # predictions compared, times printed; --headless for the software stand-in
 ```
+
+## Optional compact classification context
+
+Full training data remains the default. For classification tables larger than 128 rows with at most 128 classes, **More options → Quick fit** selects 128 training rows without replacement, distributes them as evenly as available class sizes allow, and fits the unmodified model on just those rows. The seed is fixed; the CSV upload order is part of the input. Every class is represented. If the sample would incorrectly turn a mixed text-and-number column into a numeric column, the page asks you to use all rows. Regression is unchanged. A smaller context can hurt accuracy, and changing class frequencies can affect probability calibration. Compare against a full fit on a separate, representative holdout before relying on it.
+
+This is a fresh implementation of the balanced-random comparator studied by [Luo et al. (2026)](https://arxiv.org/abs/2611.36830), not their energy-distance selector. No upstream code, data or checkpoint was added.
+
+To reproduce: `node tools/test-compact-context.mjs` and `node tools/bench-compact-context.mjs`. Local synthetic checks (384 training rows, same 128 independent held-out rows in each arm): one CPU worker/member, i16, the same 55,344,064 bytes of weights. Times are rounded three-run medians after warming both arms, using the static site's JS and SIMD WASM on Linux x64/Node 24.22.3, **not phone timings**. Cache is fitted state only; these results do not establish general accuracy.
+
+| Fixture | Training rows | Fit / predict 128 (ms) | Cache (MB) | Accuracy | Macro ROC AUC | Log loss ↓ |
+|---|---:|---:|---:|---:|---:|---:|
+| Seedling | 384 | 1433 / 625 | 11.14 | 73.4% | .9074 | .5354 |
+| Seedling | 128 | 447 / 392 | 4.79 | 67.2% | .8957 | .6597 |
+| Minority alert | 384 | 1520 / 625 | 11.14 | 94.5% | .9966 | .0720 |
+| Minority alert | 128 | 469 / 408 | 4.79 | 98.4% | .9949 | .0577 |

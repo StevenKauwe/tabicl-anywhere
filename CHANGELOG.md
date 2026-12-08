@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Optional, reproducible 128-row class-balanced fits for browser classification. The default still fits all rows.
+
 ### Fixed
 
 - The web page would not start in Safari, and so in any browser on an iPhone or iPad: the engine file held

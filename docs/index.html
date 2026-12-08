@@ -198,6 +198,10 @@
       <details>
         <summary>More options</summary>
         <div>
+          <div class="field" id="context-option" hidden>
+            <label class="choice"><input type="checkbox" id="compact-context" data-busy-off><span>Quick fit: use 128 training rows, balanced across categories</span></label>
+            <p class="note">Uses a repeatable sample, keeping rare categories. This can change answers and probability estimates. Leave it off to use all rows.</p>
+          </div>
           <div class="field">
             <label for="model-name">Name for the fitted model</label>
             <input type="text" id="model-name" maxlength="80" autocomplete="off" data-busy-off>
