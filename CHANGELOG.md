@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Materialize only requested feature orders when fitting an ensemble instead of building a dense Latin square.
+  The seeded member order and fit bundle format are unchanged. Inspired by [upstream TabICL #196](https://github.com/soda-inria/tabicl/pull/196).
+
 ### Fixed
 
 - The web page would not start in Safari, and so in any browser on an iPhone or iPad: the engine file held

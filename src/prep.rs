@@ -86,26 +86,43 @@ impl PyRandom {
     }
 }
 
-/// The reference's "latin" column orders: the rows of a random Latin square of side `n`, `n` orders in all.
-pub fn latin_orders(n: usize, seed: u32) -> Vec<Vec<usize>> {
-    let mut rng = PyRandom::new(seed);
-    let mut symbols: Vec<usize> = (0..n).collect();
-    let mut picks = Vec::new();
-    while symbols.len() > 1 {
-        let at = rng.below(symbols.len());
-        picks.push(symbols.remove(at));
-    }
-    let mut square = vec![symbols];
-    for sym in picks.into_iter().rev() {
-        square.push(square[0].clone());
-        for (i, row) in square.iter_mut().enumerate() {
-            row.insert(i, sym);
+/// The former insertion-built square is `symbols[(column - row) mod n]` before either shuffle.
+/// Keep the old symbol draws, then shuffle row and column indices with that same RNG in the same order.
+struct CyclicOrders {
+    symbols: Vec<usize>,
+    rows: Vec<usize>,
+    columns: Vec<usize>,
+}
+
+impl CyclicOrders {
+    fn new(n: usize, seed: u32) -> Self {
+        let mut rng = PyRandom::new(seed);
+        let mut left: Vec<usize> = (0..n).collect();
+        let mut symbols = Vec::with_capacity(n);
+        while left.len() > 1 {
+            let at = rng.below(left.len());
+            symbols.push(left.remove(at));
         }
+        symbols.extend(left);
+        let mut rows: Vec<_> = (0..n).collect();
+        let mut columns = rows.clone();
+        rng.shuffle(&mut rows);
+        rng.shuffle(&mut columns);
+        Self { symbols, rows, columns }
     }
-    rng.shuffle(&mut square);
-    let mut cols: Vec<Vec<usize>> = (0..n).map(|c| square.iter().map(|row| row[c]).collect()).collect();
-    rng.shuffle(&mut cols);
-    cols
+
+    fn order(&self, i: usize) -> Vec<usize> {
+        let c = self.columns[i];
+        let n = self.symbols.len();
+        self.rows.iter().map(|&r| self.symbols[if c >= r { c - r } else { n - (r - c) }]).collect()
+    }
+}
+
+/// The reference's "latin" column orders: all `n` rows in their seeded order.
+/// Fitting uses the same plan without materializing this full matrix.
+pub fn latin_orders(n: usize, seed: u32) -> Vec<Vec<usize>> {
+    let plan = CyclicOrders::new(n, seed);
+    (0..n).map(|i| plan.order(i)).collect()
 }
 
 /// One ensemble member: which normalisation, the order its features are presented in, and how class `c` is
@@ -117,24 +134,53 @@ pub struct Member {
     pub classes: Vec<usize>,
 }
 
+/// The feature/class configuration shuffle still runs over exactly the old Cartesian product.
+pub(crate) struct EnsemblePlan {
+    features: Option<CyclicOrders>,
+    n_features: usize,
+    n_classes: usize,
+    n_norms: usize,
+    len: usize,
+    configs: Vec<(usize, usize)>,
+}
+
+pub(crate) fn ensemble_len(n_features: usize, n_classes: usize, n_norms: usize, n_estimators: usize) -> usize {
+    let configs = if n_estimators == 1 { 1 } else { n_features.saturating_mul(n_classes) };
+    configs.saturating_mul(n_norms).min(n_estimators)
+}
+
+impl EnsemblePlan {
+    pub(crate) fn new(n_features: usize, n_classes: usize, n_norms: usize, n_estimators: usize, seed: u32) -> Self {
+        let features = (n_estimators != 1).then(|| CyclicOrders::new(n_features, seed));
+        let (feature_orders, class_orders) = if features.is_some() { (n_features, n_classes) } else { (1, 1) };
+        let mut configs: Vec<_> = (0..feature_orders).flat_map(|f| (0..class_orders).map(move |c| (f, c))).collect();
+        PyRandom::new(seed).shuffle(&mut configs);
+        Self { features, n_features, n_classes, n_norms, len: ensemble_len(n_features, n_classes, n_norms, n_estimators), configs }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(crate) fn get(&self, i: usize) -> Option<Member> {
+        if i >= self.len {
+            return None;
+        }
+        let (f, c) = self.configs[i / self.n_norms];
+        let norm = i % self.n_norms;
+        let features = self.features.as_ref().map_or_else(|| (0..self.n_features).collect(), |plan| plan.order(f));
+        let classes = (0..self.n_classes).map(|label| if label >= c { label - c } else { self.n_classes - (c - label) }).collect();
+        Some(Member { norm, features, classes })
+    }
+
+    pub(crate) fn all(&self) -> Vec<Member> {
+        (0..self.len).map(|i| self.get(i).expect("member index within the ensemble")).collect()
+    }
+}
+
 /// The reference's ensemble for `n_features` kept features, `n_classes` classes and `n_norms` normalisations.
 pub fn ensemble(n_features: usize, n_classes: usize, n_norms: usize, n_estimators: usize, seed: u32) -> Vec<Member> {
-    let ident = |n: usize| vec![(0..n).collect::<Vec<usize>>()];
-    let feats = if n_estimators == 1 { ident(n_features) } else { latin_orders(n_features, seed) };
-    let classes = if n_estimators == 1 {
-        ident(n_classes)
-    } else {
-        // every circular shift
-        (0..n_classes).map(|i| (0..n_classes).map(|c| (c + n_classes - i) % n_classes).collect()).collect()
-    };
-    let mut configs: Vec<(usize, usize)> = (0..feats.len()).flat_map(|f| (0..classes.len()).map(move |c| (f, c))).collect();
-    PyRandom::new(seed).shuffle(&mut configs);
-    configs
-        .iter()
-        .flat_map(|&(f, c)| (0..n_norms).map(move |norm| (f, c, norm)))
-        .take(n_estimators)
-        .map(|(f, c, norm)| Member { norm, features: feats[f].clone(), classes: classes[c].clone() })
-        .collect()
+    EnsemblePlan::new(n_features, n_classes, n_norms, n_estimators, seed).all()
 }
 
 fn mean(x: &[f64]) -> f64 {
@@ -434,6 +480,80 @@ impl Prep {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn legacy_latin_orders(n: usize, seed: u32) -> Vec<Vec<usize>> {
+        let mut rng = PyRandom::new(seed);
+        let mut symbols: Vec<usize> = (0..n).collect();
+        let mut picks = Vec::new();
+        while symbols.len() > 1 {
+            let at = rng.below(symbols.len());
+            picks.push(symbols.remove(at));
+        }
+        let mut square = vec![symbols];
+        for sym in picks.into_iter().rev() {
+            square.push(square[0].clone());
+            for (i, row) in square.iter_mut().enumerate() {
+                row.insert(i, sym);
+            }
+        }
+        rng.shuffle(&mut square);
+        let mut cols: Vec<Vec<usize>> = (0..n).map(|c| square.iter().map(|row| row[c]).collect()).collect();
+        rng.shuffle(&mut cols);
+        cols
+    }
+
+    fn legacy_ensemble(n_features: usize, n_classes: usize, n_norms: usize, n_estimators: usize, seed: u32) -> Vec<Member> {
+        let ident = |n: usize| vec![(0..n).collect::<Vec<usize>>()];
+        let feats = if n_estimators == 1 { ident(n_features) } else { legacy_latin_orders(n_features, seed) };
+        let classes = if n_estimators == 1 {
+            ident(n_classes)
+        } else {
+            // every circular shift
+            (0..n_classes).map(|i| (0..n_classes).map(|c| (c + n_classes - i) % n_classes).collect()).collect()
+        };
+        let mut configs: Vec<(usize, usize)> = (0..feats.len()).flat_map(|f| (0..classes.len()).map(move |c| (f, c))).collect();
+        PyRandom::new(seed).shuffle(&mut configs);
+        configs
+            .iter()
+            .flat_map(|&(f, c)| (0..n_norms).map(move |norm| (f, c, norm)))
+            .take(n_estimators)
+            .map(|(f, c, norm)| Member { norm, features: feats[f].clone(), classes: classes[c].clone() })
+            .collect()
+    }
+
+    #[test]
+    fn cyclic_columns_keep_both_seeded_shuffles() {
+        for n in [0, 1, 2, 3, 8, 17, 33, 65, 129] {
+            for seed in [0, 1, 2, 42, 624, 20261209, u32::MAX] {
+                assert_eq!(latin_orders(n, seed), legacy_latin_orders(n, seed), "width {n}, seed {seed}");
+            }
+        }
+    }
+
+    #[test]
+    fn lazy_ensemble_preserves_order_and_cardinality() {
+        for n in [0, 1, 3, 17, 31] {
+            for c in [0, 1, 3, 14] {
+                for norms in [0, 1, 2, 3] {
+                    for requested in [0, 1, 2, 3, 8, 73] {
+                        for seed in [0, 42, 701, u32::MAX] {
+                            let old = legacy_ensemble(n, c, norms, requested, seed);
+                            let plan = EnsemblePlan::new(n, c, norms, requested, seed);
+                            assert_eq!(plan.len(), old.len());
+                            assert_eq!(plan.all(), old, "{n} features, {c} classes, {norms} norms, {requested} members, seed {seed}");
+                            assert_eq!(plan.get(old.len()), None);
+                            if !old.is_empty() {
+                                // A browser worker may request a singleton; native callers can reorder or repeat any index.
+                                for i in [old.len() - 1, 0, old.len() / 2, 0] {
+                                    assert_eq!(plan.get(i).as_ref(), old.get(i));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn python_random_matches() {
