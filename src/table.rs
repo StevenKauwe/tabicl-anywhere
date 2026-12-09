@@ -8,7 +8,7 @@
 use crate::fit::{fit_raw_async, raw_entries, FitOpts, Plan};
 use crate::model::Model;
 use crate::predict::{predict_raw_async, Cache, IclWeights, PredictOpts, Stats};
-use crate::prep::{ensemble, ColNorm, Member, Prep, COL_NORM_FIELDS};
+use crate::prep::{ensemble_len, ColNorm, EnsemblePlan, Member, Prep, COL_NORM_FIELDS};
 use crate::store::{Bundle, BundleWriter, Storage};
 use crate::wait::block_on;
 use std::fs::File;
@@ -51,10 +51,11 @@ fn bad(msg: String) -> io::Error {
 }
 
 /// The members to fit: the whole ensemble, or the ones `opts.only` names.
-fn chosen(all: Vec<Member>, opts: &ClassifierOpts) -> io::Result<Vec<Member>> {
+fn chosen(features: usize, classes: usize, opts: &ClassifierOpts) -> io::Result<Vec<Member>> {
+    let plan = EnsemblePlan::new(features, classes, opts.power_variants.len(), opts.n_estimators.max(1), opts.seed);
     match &opts.only {
-        None => Ok(all),
-        Some(ix) => ix.iter().map(|i| all.get(*i).cloned().ok_or_else(|| bad(format!("member {i} asked for, but this ensemble has {}", all.len())))).collect(),
+        None => Ok(plan.all()),
+        Some(ix) => ix.iter().map(|&i| plan.get(i).ok_or_else(|| bad(format!("member {i} asked for, but this ensemble has {}", plan.len())))).collect(),
     }
 }
 
@@ -62,7 +63,7 @@ fn chosen(all: Vec<Member>, opts: &ClassifierOpts) -> io::Result<Vec<Member>> {
 /// classes has fewer distinct arrangements than were asked for).
 pub fn member_count(x: &[f64], n: usize, h: usize, classes: usize, opts: &ClassifierOpts) -> usize {
     let (prep, _) = Prep::fit(x, n, h, &opts.power_variants, opts.outlier_threshold);
-    ensemble(prep.keep.len(), classes.max(1), opts.power_variants.len(), opts.n_estimators.max(1), opts.seed).len()
+    ensemble_len(prep.keep.len(), classes.max(1), opts.power_variants.len(), opts.n_estimators.max(1))
 }
 
 /// Turn summed scores (`[rows][classes]`, from `Classifier::logit_sums`, added up over `members` members in
@@ -108,7 +109,7 @@ pub async fn fit_classifier_on_async(m: &Model, x: &[f64], y: &[usize], n: usize
     }
     let (prep, tables) = Prep::fit(x, n, h, &opts.power_variants, opts.outlier_threshold);
     let k = prep.keep.len();
-    let members = chosen(ensemble(k, classes, opts.power_variants.len(), opts.n_estimators.max(1), opts.seed), opts)?;
+    let members = chosen(k, classes, opts)?;
     let nv = prep.power.len();
     let mut ents: Vec<(String, String, Vec<usize>)> = vec![
         ("table/meta".into(), "int32".into(), vec![5]),
@@ -377,7 +378,7 @@ pub async fn fit_regressor_on_async(m: &Model, x: &[f64], y: &[f64], n: usize, h
     let ys = if var.sqrt() < 10.0 * f64::EPSILON { 1.0 } else { var.sqrt() };
     let (prep, tables) = Prep::fit(x, n, h, &opts.power_variants, opts.outlier_threshold);
     let k = prep.keep.len();
-    let members = chosen(ensemble(k, 1, opts.power_variants.len(), opts.n_estimators.max(1), opts.seed), opts)?;
+    let members = chosen(k, 1, opts)?;
     let nv = prep.power.len();
     let mut ents: Vec<(String, String, Vec<usize>)> = vec![
         ("table/meta".into(), "int32".into(), vec![5]),
