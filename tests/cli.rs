@@ -168,3 +168,67 @@ fn usage_and_mistakes() {
     std::fs::write(d.p("junk.ckpt"), b"junk").unwrap();
     assert!(fails(&["convert", &d.p("junk.ckpt"), &d.p("out.tirs")]).contains("not a zip"));
 }
+
+#[test]
+fn experimental_group_totals_require_disjoint_labeled_splits_and_supported_sizes() {
+    let d = Dir::new();
+    let w = d.p("w.tirs");
+    ok(&["convert", root().join("tests/data/tiny-reg.ckpt").to_str().unwrap(), &w]);
+    let draw = |split: &str, groups: usize, size: usize| {
+        let mut out = String::from("team,x,z,y\n");
+        for g in 0..groups {
+            for j in 0..size {
+                let (x, z) = ((g * 13 + j * 7) % 29, (g * 5 + j * 3) % 17);
+                out += &format!("{split}{g},{x},{z},{}\n", x * 2 + z + g % 11);
+            }
+        }
+        let file = d.p(&format!("{split}.csv"));
+        std::fs::write(&file, out).unwrap();
+        file
+    };
+    let train = draw("train", 17, 4);
+    let dep = draw("dep", 21, 2);
+    let cal = draw("cal", 30, 2);
+    let q = d.p("query.csv");
+    std::fs::write(&q, "z,team,x\n3,\"new,town\",5\n8,\"new,town\",17\n").unwrap();
+
+    let run_group = |tr: &str, de: &str, ca: &str, qu: &str| run(&["group-intervals", &w, tr, de, ca, qu, "--target", "y", "--group", "team", "--threads", "2"]);
+    let output = run_group(&train, &dep, &cal, &q);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("30 separate calibration groups"));
+    let csv = tabicl_anywhere::csv::parse(&String::from_utf8_lossy(&output.stdout));
+    assert_eq!(csv[0], ["group", "rows", "prediction", "low90", "high90"]);
+    assert_eq!(csv.len(), 2);
+    assert_eq!(&csv[1][..2], ["new,town", "2"]);
+    let vals: Vec<f64> = csv[1][2..].iter().map(|v| v.parse().unwrap()).collect();
+    assert!(vals[1] < vals[0] && vals[0] < vals[2]);
+    // The optional command fits and uses the same row model. It does not train on the dependence/calibration labels.
+    let row_train = std::fs::read_to_string(&train).unwrap().lines().map(|r| r.split_once(',').unwrap().1.to_string()).collect::<Vec<_>>().join("\n");
+    std::fs::write(d.p("row-train.csv"), row_train).unwrap();
+    let row_model = d.p("row-model.tirs");
+    ok(&["fit", &w, &d.p("row-train.csv"), "--target", "y", &row_model, "--estimators", "1", "--kv", "i16"]);
+    let old = ok(&["predict", &w, &row_model, &q, "--resident", "--threads", "2"]);
+    assert_eq!(old.lines().next(), Some("prediction,median,q05,q95"));
+    let sum = old.lines().skip(1).map(|r| r.split_once(',').unwrap().0.parse::<f64>().unwrap()).sum::<f64>();
+    assert!((sum - vals[0]).abs() < 3e-6, "group point prediction uses unchanged row means");
+    assert_eq!(old, ok(&["predict", &w, &row_model, &q, "--resident", "--threads", "2"]));
+
+    let expect_error = |test: Output, expected: &str| {
+        assert!(!test.status.success());
+        assert!(test.stdout.is_empty(), "invalid grouping should produce no intervals");
+        assert!(String::from_utf8_lossy(&test.stderr).contains(expected), "{}", String::from_utf8_lossy(&test.stderr));
+    };
+    expect_error(run_group(&train, &train, &cal, &q), "more than one split");
+    expect_error(run_group(&train, &dep, &dep, &q), "more than one split");
+    std::fs::write(&q, "x,z,team\n3,7,\" cal0 \"\n9,3,\" cal0 \"\n").unwrap();
+    expect_error(run_group(&train, &dep, &cal, &q), "more than one split");
+    std::fs::write(&q, "x,z,team\n3,7,new\n9,3,new\n5,2,new\n").unwrap();
+    expect_error(run_group(&train, &dep, &cal, &q), "calibration groups of exactly that size");
+    std::fs::write(&q, "x,z,team,y\n1,2,new,6\n2,2,new,9\n").unwrap();
+    expect_error(run_group(&train, &dep, &cal, &q), "query must not contain");
+    let small = draw("small", 29, 2);
+    std::fs::write(&q, "x,z,team\n3,7,new\n9,3,new\n").unwrap();
+    expect_error(run_group(&train, &dep, &small, &q), "separate calibration groups");
+    std::fs::write(&cal, "x,z,team\n1,2,missing\n").unwrap();
+    expect_error(run_group(&train, &dep, &cal, &q), "target column");
+}

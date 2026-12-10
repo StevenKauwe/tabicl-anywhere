@@ -18,6 +18,7 @@ pub mod csv;
 pub mod fit;
 #[cfg(feature = "gpu")]
 pub mod gpu;
+pub mod grouped;
 pub mod kern;
 pub mod model;
 pub mod nn;

@@ -36,6 +36,37 @@ tabicl-anywhere predict classifier-v2.tirs model.sealed new.csv --key key.txt
 ```
 
 With the regression checkpoint the same two commands fit a numeric target and print mean, median and a 5-95% band.
+
+### Experimental: intervals for whole-group totals (native only)
+
+```sh
+tabicl-anywhere group-intervals regressor-v2.tirs train.csv dependence.csv calibration.csv query.csv --target sales --group store
+```
+
+For a numeric target whose rows can share a shock (e.g. sales from the same store in the same group), this
+reports a total and a nominal 90% prediction interval per group. Give the same group a stable name and keep
+groups disjoint across the four inputs. Overlap checks use the IDs you supply; renaming a reused group does not
+make it an independent holdout. Train, dependence and calibration need observed targets. Query must not include
+the target. Use the same named feature columns, units and group-membership rule in all files. The group column
+is not a model feature. The first file alone fits the ordinary
+one-member i16 row regressor; the second needs at least 20 independent, multi-row groups and estimates a
+shrunk positive residual dependence (zero if weak). A third file with at least 30 observed groups calibrates
+interval widths independently. Every query size must occur in at least three calibration groups. A CSV can
+hold at most 4 MiB, 2,048 rows, 64 features and 128 rows per group. The command saves no bundles or raw labels.
+
+Unlike a row interval, uncertainty in a group total can grow when errors move together. The adapter uses the
+existing means and q05/q95 widths; it estimates a diagonal plus one shared factor analytically without a new
+model, a covariance matrix, or sampling. The group radius is calibrated with normalized split-conformal
+scores, using order statistic `ceil((n + 1) * .90)` without clipping the rank. Coverage is marginal over
+comparable, exchangeable groups pooled over sizes, not per group or size. Three matching groups only guard
+size support; they do not establish exchangeability or calibrate 90% at that size. Reused/renamed groups, drifting error distributions, negative dependence,
+and cross-group correlation are outside the design. This is not EpICL, a learned joint predictive law, or an
+epistemic/aleatoric split. Normal CLI and browser prediction outputs, caches and weights are unchanged.
+
+The small synthetic stress benchmark is reproducible with
+`python tools/bench-group-intervals.py target/release/tabicl-anywhere path/to/regressor-v2-half.tirs` (NumPy).
+It compares held-out coverage, width and interval score against an independently calibrated zero-dependence
+baseline; these fixtures do not establish calibration for other datasets.
 Text columns become categories, empty cells are missing values, more than 10 classes are handled.
 
 Library entry points: `table::{fit_classifier, Classifier, fit_regressor, Regressor}`; `predict::Stats` (atomic
