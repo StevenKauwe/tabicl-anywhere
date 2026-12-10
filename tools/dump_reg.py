@@ -1,4 +1,8 @@
-"""Run the reference's table-level regressor and save inputs and outputs."""
+"""Run the reference's table-level regressor and save inputs and outputs.
+
+Use TabICL including soda-inria/tabicl@f8bfc761 (upstream PR #189): older versions
+save the regression variance in the wrong units.
+"""
 import sys, numpy as np, torch
 sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0])
 import bundle

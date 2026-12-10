@@ -335,6 +335,53 @@ fn regression_pipeline() {
 }
 
 #[test]
+fn regression_variance_is_in_squared_target_units() {
+    let m = model(&tiny_weights("reg"));
+    let t = table(&data("tiny-reg-a"));
+    // Exact in float32, where fitting starts. A negative mean also catches a bogus negative variance.
+    let y: Vec<f64> = (0..t.n).map(|i| (i % 7) as f64 - 6.0).collect();
+    let shifted: Vec<_> = y.iter().map(|v| v + 24.0).collect();
+    let scaled: Vec<_> = y.iter().map(|v| v * 3.0).collect();
+    let alphas = [0.05, 0.5, 0.95];
+    let opts = PredictOpts::default();
+    let stats = Stats::default();
+    let run = |fit: &ClassifierOpts, targets: &[f64]| {
+        let out = MemStore::new();
+        fit_regressor_on(&m, &t.x, targets, t.n, t.h, Box::new(out.clone()), fit, &[]).unwrap();
+        let bundle = bytes_bundle(out.bytes());
+        let reg = Regressor::open(&bundle).unwrap();
+        (reg.predict(&m, &mut IclWeights::Resident, &t.xt, t.nt, &alphas, &opts, &stats).unwrap(), bundle)
+    };
+    let close = |what: &str, expected: &[f64], actual: &[f64], factor: f64, offset: f64| {
+        assert_eq!(expected.len(), actual.len());
+        for (&a, &b) in expected.iter().zip(actual) {
+            let want = a * factor + offset;
+            assert!((b - want).abs() <= 1e-6 * want.abs().max(1.0), "{what}: expected {want}, observed {b}");
+        }
+    };
+    for n_estimators in [1, 3] {
+        let fit = ClassifierOpts { n_estimators, ..Default::default() };
+        let (base, bundle) = run(&fit, &y);
+        let (shift, _) = run(&fit, &shifted);
+        let (scale, _) = run(&fit, &scaled);
+        let reg = Regressor::open(&bundle).unwrap();
+        assert_eq!(reg.members.len(), n_estimators);
+        close("shift variance", &base.variance, &shift.variance, 1.0, 0.0);
+        close("scale variance", &base.variance, &scale.variance, 9.0, 0.0);
+        assert!(base.variance.iter().all(|&v| v.is_finite() && v > 0.0));
+        for (a, b, c) in [(&base.mean, &shift.mean, &scale.mean), (&base.median, &shift.median, &scale.median), (&base.quantiles, &shift.quantiles, &scale.quantiles)] {
+            close("shift location", a, b, 1.0, 24.0);
+            close("scale location", a, c, 3.0, 0.0);
+        }
+        let async_out = tabicl_anywhere::wait::block_on(reg.predict_async(&m, &mut IclWeights::Resident, &t.xt, t.nt, &alphas, &opts, &stats)).unwrap();
+        assert_eq!(async_out.variance, base.variance);
+        assert_eq!(async_out.mean, base.mean);
+        assert_eq!(async_out.median, base.median);
+        assert_eq!(async_out.quantiles, base.quantiles);
+    }
+}
+
+#[test]
 fn quantile_distribution() {
     let q: Vec<f32> = (1..=99).rev().map(|i| i as f32 * 0.1).collect(); // given out of order on purpose
     let d = QuantileDist::new(q);

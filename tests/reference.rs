@@ -278,12 +278,12 @@ fn check_regression(name: &str, wb: &Bundle, fx: &Bundle, members: usize, tol: f
     let spread = (f64s("y_test").iter().map(|v| (v - 50.0) * (v - 50.0)).sum::<f64>() / nt as f64).sqrt();
     for (kind, ours) in [("mean", &got.mean), ("variance", &got.variance), ("median", &got.median), ("quantiles", &got.quantiles)] {
         let want = f64s(kind);
+        assert_eq!(ours.len(), want.len(), "{name} {kind}");
         let bad = ours.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
-        println!("{name} {kind}: worst difference {bad:.2e} (targets spread about {spread:.1})");
-        // the variance is not in the targets' units; it is compared only at full precision
-        if kind != "variance" || tol < 1e-3 {
-            assert!(bad < tol * spread, "{name} {kind}: {bad:.2e}");
-        }
+        // Variance is in squared target units; compare it on the scale of the training targets' variance.
+        let units = if kind == "variance" { reg.target_scale.powi(2) } else { spread };
+        println!("{name} {kind}: worst difference {bad:.2e} (scale for comparison {units:.2})");
+        assert!(bad < tol * units, "{name} {kind}: {bad:.2e}");
     }
     let _ = std::fs::remove_file(out);
 }

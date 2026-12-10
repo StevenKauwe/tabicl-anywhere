@@ -280,8 +280,7 @@ impl<'b> Classifier<'b> {
 pub struct Regression {
     /// Mean of the predicted distribution.
     pub mean: Vec<f64>,
-    /// Its variance, in squared units of the standardised target as the reference reports it, shifted by the
-    /// target's scale and mean exactly as the reference does (so compare like with like, not as a true variance).
+    /// Mean of the ensemble members' variances, in squared units of the original target.
     pub variance: Vec<f64>,
     pub median: Vec<f64>,
     /// `[rows][alphas]`: the requested quantiles.
@@ -470,6 +469,8 @@ impl<'b> Regressor<'b> {
         let mut out = Regression { mean: vec![0.0; n], variance: vec![0.0; n], median: vec![0.0; n], quantiles: vec![0.0; n * na] };
         let mut xs = vec![0.0f32; n * k];
         let back = |v: f32| v as f64 * self.target_scale + self.target_mean;
+        // Var(scale * z + mean) = scale² * Var(z); the offset applies only to location summaries.
+        let variance_scale = self.target_scale.powi(2);
         for (i, mb) in self.members.iter().enumerate() {
             let t = &variants[mb.norm];
             for r in 0..n {
@@ -482,7 +483,7 @@ impl<'b> Regressor<'b> {
             for (r, row) in q.chunks_exact(cache.classes).enumerate() {
                 let d = QuantileDist::new(row.to_vec());
                 out.mean[r] += back(d.mean());
-                out.variance[r] += back(d.variance());
+                out.variance[r] += d.variance() as f64 * variance_scale;
                 out.median[r] += back(d.icdf(0.5));
                 for (a, alpha) in alphas.iter().enumerate() {
                     out.quantiles[r * na + a] += back(d.icdf(*alpha as f32));
