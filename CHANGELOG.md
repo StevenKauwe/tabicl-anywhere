@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows
 
 - Materialize only requested feature orders when fitting an ensemble instead of building a dense Latin square.
   The seeded member order and fit bundle format are unchanged. Inspired by [upstream TabICL #196](https://github.com/soda-inria/tabicl/pull/196).
+- Count ensemble members before fitting without normalizing the training table.
 
 ### Fixed
 

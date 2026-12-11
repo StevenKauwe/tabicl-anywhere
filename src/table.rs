@@ -8,7 +8,7 @@
 use crate::fit::{fit_raw_async, raw_entries, FitOpts, Plan};
 use crate::model::Model;
 use crate::predict::{predict_raw_async, Cache, IclWeights, PredictOpts, Stats};
-use crate::prep::{ensemble_len, ColNorm, EnsemblePlan, Member, Prep, COL_NORM_FIELDS};
+use crate::prep::{ensemble_len, imputed_columns, ColNorm, EnsemblePlan, Member, Prep, COL_NORM_FIELDS};
 use crate::store::{Bundle, BundleWriter, Storage};
 use crate::wait::block_on;
 use std::fs::File;
@@ -62,8 +62,24 @@ fn chosen(features: usize, classes: usize, opts: &ClassifierOpts) -> io::Result<
 /// How many members an ensemble of `n_estimators` really has for this table (a table with very few features and
 /// classes has fewer distinct arrangements than were asked for).
 pub fn member_count(x: &[f64], n: usize, h: usize, classes: usize, opts: &ClassifierOpts) -> usize {
-    let (prep, _) = Prep::fit(x, n, h, &opts.power_variants, opts.outlier_threshold);
-    ensemble_len(prep.keep.len(), classes.max(1), opts.power_variants.len(), opts.n_estimators.max(1))
+    let columns = imputed_columns(x, n, h);
+    let requested = opts.n_estimators.max(1);
+    let count = |k| ensemble_len(k, classes.max(1), opts.power_variants.len(), requested);
+    // Even an entirely constant table keeps one fallback column. No column can change these counts.
+    let minimum = count(1);
+    if minimum == requested || minimum == 0 {
+        return minimum;
+    }
+    let mut kept = 0;
+    for (_, col) in columns {
+        if col.is_some() {
+            kept += 1;
+            if count(kept) == requested {
+                return requested;
+            }
+        }
+    }
+    count(kept.max(1))
 }
 
 /// Turn summed scores (`[rows][classes]`, from `Classifier::logit_sums`, added up over `members` members in
