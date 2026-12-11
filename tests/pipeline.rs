@@ -237,6 +237,32 @@ fn members_fitted_apart_add_up_exactly() {
 }
 
 #[test]
+fn preflight_counts_members_without_normalising_columns() {
+    let missing = f64::NAN;
+    let mixed = [7.0, missing, 0.1, 1e308, 7.0, missing, 0.1, 1e308, 7.0, 3.0, 0.1, missing, 7.0, missing, missing, 1e308];
+    let several = [1.0, 6.0, 2.0, 7.0, 3.0, 8.0];
+    for (x, rows, kept) in [
+        (&[missing, 6.0, missing, 6.0][..], 2, &[0][..]),  // all constant: use the first feature
+        (&[missing, 6.0, missing][..], 1, &[0, 1, 2][..]), // a single row keeps every feature
+        (&mixed[..], 4, &[2, 3][..]),                      // imputation can change an apparent constant by rounding or overflow
+        (&several[..], 3, &[0, 1][..]),
+    ] {
+        let h = x.len() / rows;
+        let (p, _) = tabicl_anywhere::prep::Prep::fit(x, rows, h, &[], 4.0);
+        assert_eq!(p.keep, kept);
+        for classes in [0, 1, 3] {
+            for power_variants in [vec![], vec![false], vec![false, true]] {
+                for requested in [0, 1, 2, 5, 8, 99] {
+                    let o = ClassifierOpts { n_estimators: requested, power_variants: power_variants.clone(), ..Default::default() };
+                    let expected = tabicl_anywhere::prep::ensemble(kept.len(), classes.max(1), power_variants.len(), requested.max(1), o.seed).len();
+                    assert_eq!(member_count(x, rows, h, classes, &o), expected, "{rows} rows, {h} features, {classes} classes, {power_variants:?}, {requested} members");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn fitting_rejects_bad_input() {
     let (m, t, o) = setup();
     let fit = |x: &[f64], y: &[usize], n: usize, h: usize, o: &ClassifierOpts| fit_classifier_on(&m, x, y, n, h, Box::new(MemStore::new()), o, &[]);

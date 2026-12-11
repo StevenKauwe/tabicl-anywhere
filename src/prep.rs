@@ -423,24 +423,34 @@ pub struct Prep {
     pub norms: Vec<Vec<ColNorm>>,
 }
 
+/// Mean-impute each raw column and give the values only if the column survives constant removal.
+/// Member preflight can consume just enough of this iterator without fitting any normalisations.
+pub(crate) fn imputed_columns(x: &[f64], n: usize, h: usize) -> impl Iterator<Item = (f64, Option<Vec<f64>>)> + '_ {
+    assert_eq!(x.len(), n * h);
+    assert!(h > 0, "the table must have a feature column");
+    (0..h).map(move |j| {
+        let mut col: Vec<f64> = (0..n).map(|r| x[r * h + j]).collect();
+        let seen: Vec<f64> = col.iter().copied().filter(|v| !v.is_nan()).collect();
+        let fill = if seen.is_empty() { 0.0 } else { mean(&seen) };
+        col.iter_mut().for_each(|v| {
+            if v.is_nan() {
+                *v = fill
+            }
+        });
+        let keep = n <= 1 || col.iter().any(|v| *v != col[0]);
+        (fill, keep.then_some(col))
+    })
+}
+
 impl Prep {
     /// Learn from a training table `x` (`[n][h]`, NaN for missing). Returns, per variant, the transformed
     /// training table `[n][kept]`.
     pub fn fit(x: &[f64], n: usize, h: usize, power: &[bool], threshold: f64) -> (Prep, Vec<Vec<f64>>) {
-        assert_eq!(x.len(), n * h);
         let mut p = Prep { n_in: h, power: power.to_vec(), ..Default::default() };
-        let mut cols: Vec<Vec<f64>> = Vec::new();
-        for j in 0..h {
-            let mut col: Vec<f64> = (0..n).map(|r| x[r * h + j]).collect();
-            let seen: Vec<f64> = col.iter().copied().filter(|v| !v.is_nan()).collect();
-            let fill = if seen.is_empty() { 0.0 } else { mean(&seen) };
-            col.iter_mut().for_each(|v| {
-                if v.is_nan() {
-                    *v = fill
-                }
-            });
+        let mut cols = Vec::new();
+        for (j, (fill, col)) in imputed_columns(x, n, h).enumerate() {
             p.impute.push(fill);
-            if n <= 1 || col.iter().any(|v| *v != col[0]) {
+            if let Some(col) = col {
                 p.keep.push(j);
                 cols.push(col);
             }
