@@ -1,4 +1,4 @@
-# Every push and pull request: formatting, lints, tests on Linux, macOS and Windows, the WebAssembly build and its
+# Pull requests and pushes to main: formatting, lints, tests on Linux, macOS and Windows, the WebAssembly build and its
 # Node tests, the minimum supported Rust version, and a coverage report.
 #
 # GitHub's machines have no graphics card and none of the 1.2 GB generated fixtures (fixtures/, not committed), so
@@ -12,6 +12,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
