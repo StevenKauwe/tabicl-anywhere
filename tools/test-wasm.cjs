@@ -63,10 +63,35 @@ function regress(weights, label, file, members, tol, kv) {
   const d = bundle(file);
   const rows = d.y_train.length, features = d.x_train.length / rows, n = d.x_test.length / features;
   const out = weights.predictRegression(weights.fitRegressor(d.x_train, d.y_train, rows, features, members, kv), d.x_test, n);
-  let worst = 0;
-  for (let i = 0; i < n; i++) worst = Math.max(worst, Math.abs(out[4 * i] - d.mean[i]));
-  console.log(`${label}: worst difference in the predicted mean ${worst.toExponential(2)} (allowed ${tol})`);
-  if (!(worst < tol)) fail("MISMATCH");
+  if (out.length !== 4 * n) fail(`${label}: expected four predictions per row`);
+  const alphas = [0.05, 0.9, 0.9995].map(a => d.alphas.indexOf(a));
+  if (alphas.includes(-1)) fail(`${label}: missing reference quantiles`);
+  const errors = [0, 0, 0];
+  for (let i = 0; i < n; i++) {
+    const [mean, median, low, high] = out.subarray(4 * i, 4 * i + 4);
+    const [q05, q90, q9995] = alphas.map(a => d.quantiles[i * d.alphas.length + a]);
+    const ref = [d.mean[i], d.median[i], q05];
+    [mean, median, low].forEach((v, j) => { errors[j] = Math.max(errors[j], Math.abs(v - ref[j])); });
+    // The stored reference has 90% and 99.95%, not 95%; test-site compares the exact 95% field with the CLI.
+    if (!(low <= median && median <= high && q90 - tol <= high && high <= q9995 + tol)) {
+      fail(`${label}: row ${i} has an out-of-order or out-of-bracket regression interval`);
+    }
+  }
+  console.log(`${label}: worst reference difference in mean, median, q05: ${errors.map(e => e.toExponential(2)).join(", ")} (allowed ${tol})`);
+  if (!errors.every(e => e < tol)) fail(`${label}: MISMATCH against the regression reference`);
+  if (members > 1) {
+    const parts = new Float64Array(out.length);
+    for (let m = 0; m < members; m++) {
+      const fit = weights.fitRegressorMember(d.x_train, d.y_train, rows, features, members, m, kv, "");
+      const pred = weights.predictRegression(fit, d.x_test, n);
+      if (pred.length !== out.length) fail(`${label}: member ${m} has the wrong prediction shape`);
+      for (let i = 0; i < parts.length; i++) parts[i] += pred[i];
+    }
+    const inv = 1 / members;
+    const apart = worstOf(parts.map(v => v * inv), out);
+    console.log(`${label}: ${members} split members vs whole ensemble, max difference across all four fields: ${apart} (must be 0)`);
+    if (apart !== 0) fail(`${label}: MISMATCH between the one-member and whole-ensemble regression paths`);
+  }
 }
 
 if (full) {
@@ -99,6 +124,7 @@ if (full) {
   const tinyReg = new Weights(fs.readFileSync(path.join(small, "tiny-reg.ckpt")));
   if (!tinyReg.isRegression) fail("the tiny regression checkpoint was not recognised as one");
   regress(tinyReg, "tiny-reg-b", path.join(small, "tiny-reg-b.tirs"), 1, 1e-4, "f32");
+  regress(tinyReg, "tiny-reg-a (4 members)", path.join(small, "tiny-reg-a.tirs"), 4, 1e-4, "f32");
   // the real model at 16 bits against the reference's full-precision answers (see tests/reference.rs for why 5e-3)
   classify(new Weights(docsWeights("classifier")), "table-b, 16-bit weights", path.join(small, "table-b.tirs"), 3, 5e-3);
   regress(new Weights(docsWeights("regressor")), "reg-b, 16-bit weights", path.join(small, "reg-b.tirs"), 1, 0.04, "f32");
