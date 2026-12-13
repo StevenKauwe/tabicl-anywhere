@@ -77,6 +77,22 @@ fn accel(args: &[String]) -> std::io::Result<tabicl_anywhere::fit::Accel> {
     card
 }
 
+// Classification may predict a label containing a delimiter or a line break. Keep it as one CSV field.
+fn write_csv_field(out: &mut String, value: &str) {
+    if !value.contains([',', '"', '\r', '\n']) {
+        out.push_str(value);
+        return;
+    }
+    out.push('"');
+    for c in value.chars() {
+        if c == '"' {
+            out.push('"');
+        }
+        out.push(c);
+    }
+    out.push('"');
+}
+
 fn main() -> std::io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(t) = flag(&args, "--threads") {
@@ -338,10 +354,14 @@ fn main() -> std::io::Result<()> {
             let clf = Classifier::open(&cb)?;
             let proba = clf.predict_proba(&m, &mut w, &x, n, &opts, &st)?;
             let mut out = String::from("prediction");
-            schema.labels.iter().for_each(|l| out += &format!(",p({l})"));
+            for label in &schema.labels {
+                out.push(',');
+                write_csv_field(&mut out, &format!("p({label})"));
+            }
             for row in proba.chunks_exact(clf.classes) {
                 let best = (0..clf.classes).max_by(|a, b| row[*a].total_cmp(&row[*b])).unwrap();
-                out += &format!("\n{}", schema.labels[best]);
+                out.push('\n');
+                write_csv_field(&mut out, &schema.labels[best]);
                 row.iter().for_each(|p| out += &format!(",{p:.6}"));
             }
             println!("{out}");

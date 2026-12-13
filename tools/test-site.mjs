@@ -123,6 +123,22 @@ const rate = hello.rate;
 check(await ask("fit", { kind: "classifier" }).then(() => false, (e) => /not loaded/.test(e.message) && !e.fatal), "asking for a fit before the weights are loaded is an ordinary error, not a crash");
 check(await ask("describe", { text: "a,b\n1\n" }).then(() => false, (e) => /row 2 has 1 fields/.test(e.message)), "a ragged CSV is refused with the row number");
 
+// The file's quotes are handled during fit, then the saved schema must preserve the same categories.
+for (const sep of ["\n", "\t", "\r"]) {
+  for (const regression of [false, true]) {
+    const t = await ask("table", { text: 'y,site\n0,"north' + sep + 'annex"\n1,south\n', target: "y", regression, estimators: 2 });
+    const query = 'site\n"north' + sep + 'annex"\nsouth\nnorth\nwest\n';
+    const { x } = await ask("features", { schema: t.schema, text: query });
+    check(t.x.join() === "0,1" && x.join() === "0,1,-1,-1", 'quoted ' + JSON.stringify(sep) + ' category ranks survive stored schema (' + (regression ? "regression" : "classification") + ")");
+  }
+}
+{
+  const old = "target\ty\nlabel\t0\nlabel\t1\ncat\tsite\tnorth\\nannex\tsouth\n";
+  const { x } = await ask("features", { schema: old, text: "site\nnorth\\nannex\nsouth\nwest\n" });
+  const t = await ask("table", { text: "y,site\n0,north\\nannex\n1,south\n", target: "y", regression: false, estimators: 2 });
+  check(t.schema === old && x.join() === "0,1,-1", "legacy saved schemas preserve literal backslashes and original bytes");
+}
+
 // 3a. a table with text columns and empty cells: the page's path against the command line on the same file
 {
   let s = 7;

@@ -53,30 +53,96 @@ pub struct Schema {
     pub columns: Vec<(String, Option<Vec<String>>)>,
 }
 
-impl Schema {
-    pub fn to_text(&self) -> String {
-        let mut s = format!("target\t{}\n", self.target);
-        for l in &self.labels {
-            s += &format!("label\t{l}\n");
+// Escaped records are distinct from the legacy records. Otherwise older readers could mistake
+// a textual escape for a category and silently assign the wrong rank after reloading a fit.
+const SCHEMA_V2: &str = "v2-";
+
+fn write_schema_field(out: &mut String, value: &str, escaped: bool) {
+    out.push('\t');
+    if !escaped {
+        out.push_str(value);
+        return;
+    }
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(c),
         }
-        for (name, cats) in &self.columns {
-            match cats {
-                None => s += &format!("num\t{name}\n"),
-                Some(c) => s += &format!("cat\t{name}\t{}\n", c.join("\t")),
+    }
+}
+
+fn read_schema_field(value: &str, escaped: bool) -> String {
+    if !escaped || !value.contains('\\') {
+        return value.to_owned();
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('\\') => out.push('\\'),
+            Some('t') => out.push('\t'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            other => {
+                out.push('\\');
+                out.extend(other);
             }
         }
-        s
+    }
+    out
+}
+
+impl Schema {
+    pub fn to_text(&self) -> String {
+        let special = |s: &String| s.contains(['\t', '\n', '\r']);
+        let escaped = special(&self.target) || self.labels.iter().any(special) || self.columns.iter().any(|(name, cats)| special(name) || cats.iter().flatten().any(special));
+        let mut out = String::new();
+        let mut row = |kind: &str, value: &str, cats: Option<&[String]>| {
+            if escaped {
+                out.push_str(SCHEMA_V2);
+            }
+            out.push_str(kind);
+            write_schema_field(&mut out, value, escaped);
+            if let Some(cats) = cats {
+                // Keep the legacy bytes even for a hand-built categorical column with an empty vocabulary.
+                if cats.is_empty() && !escaped {
+                    out.push('\t');
+                }
+                for cat in cats {
+                    write_schema_field(&mut out, cat, escaped);
+                }
+            }
+            out.push('\n');
+        };
+        row("target", &self.target, None);
+        for label in &self.labels {
+            row("label", label, None);
+        }
+        for (name, cats) in &self.columns {
+            row(if cats.is_some() { "cat" } else { "num" }, name, cats.as_deref());
+        }
+        out
     }
 
     pub fn from_text(text: &str) -> Schema {
+        let escaped = text.strip_prefix(SCHEMA_V2).is_some_and(|line| line.starts_with("target\t"));
+        let field = |s| read_schema_field(s, escaped);
         let mut s = Schema::default();
         for line in text.lines() {
             let mut p = line.split('\t');
-            match (p.next(), p.next()) {
-                (Some("target"), Some(t)) => s.target = t.to_string(),
-                (Some("label"), Some(l)) => s.labels.push(l.to_string()),
-                (Some("num"), Some(n)) => s.columns.push((n.to_string(), None)),
-                (Some("cat"), Some(n)) => s.columns.push((n.to_string(), Some(p.map(|c| c.to_string()).collect()))),
+            let kind = p.next().and_then(|kind| if escaped { kind.strip_prefix(SCHEMA_V2) } else { Some(kind) });
+            match (kind, p.next()) {
+                (Some("target"), Some(t)) => s.target = field(t),
+                (Some("label"), Some(l)) => s.labels.push(field(l)),
+                (Some("num"), Some(n)) => s.columns.push((field(n), None)),
+                (Some("cat"), Some(n)) => s.columns.push((field(n), Some(p.map(field).collect()))),
                 _ => {}
             }
         }

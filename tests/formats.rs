@@ -525,6 +525,42 @@ fn csv_numeric_target() {
 }
 
 #[test]
+fn csv_schema_delimiters_survive_saved_fit() {
+    for (sep, escaped) in [('\n', r"\n"), ('\t', r"\t"), ('\r', r"\r")] {
+        let train = parse(&format!("y,site\n0,\"north{sep}annex\"\n1,south\n"));
+        let (s, x, _) = Schema::learn(&train, "y").unwrap();
+        assert_eq!(x, [0.0, 1.0]);
+        let wire = s.to_text();
+        assert_eq!(wire, format!("v2-target\ty\nv2-label\t0\nv2-label\t1\nv2-cat\tsite\tnorth{escaped}annex\tsouth\n"));
+        let reloaded = Schema::from_text(&wire);
+        assert_eq!(reloaded, s);
+        let query = parse(&format!("site\n\"north{sep}annex\"\nsouth\nnorth\nannex\nnorth{escaped}annex\n"));
+        assert_eq!(reloaded.features(&query).unwrap(), [0.0, 1.0, -1.0, -1.0, -1.0]);
+        let (s, _, _) = Schema::learn_numeric(&train, "y").unwrap();
+        assert_eq!(Schema::from_text(&s.to_text()).features(&query).unwrap(), [0.0, 1.0, -1.0, -1.0, -1.0]);
+    }
+}
+
+#[test]
+fn csv_schema_version_preserves_fields_and_legacy_bytes() {
+    let legacy = "target\ty\nlabel\t0\nlabel\t1\ncat\tsite\tnorth\\nannex\tsouth\nnum\tworkers\n";
+    let old = Schema::from_text(legacy);
+    assert_eq!(old.to_text(), legacy, "a literal backslash-n is not an escape in old data");
+    assert_eq!(old.features(&parse("site,workers\nnorth\\nannex,2\nsouth,3\n")).unwrap(), [0.0, 2.0, 1.0, 3.0]);
+    let rows = parse("\"\u{96ea}\tlabel\",\"building\nid\",\"he\tight\"\n\"type\na\",\"east\tannex\",2\n\"type\rb\",north\\nannex,3\n");
+    let (s, x, y) = Schema::learn(&rows, "\u{96ea}\tlabel").unwrap();
+    assert_eq!(s.labels, ["type\na", "type\rb"]);
+    assert_eq!(s.columns[0].0, "building\nid");
+    assert_eq!(s.columns[1].0, "he\tight");
+    assert_eq!(y, [0, 1]);
+    let wire = s.to_text();
+    assert!(wire.contains("north\\\\nannex"), "escape the literal backslash too");
+    let reloaded = Schema::from_text(&wire);
+    assert_eq!(reloaded, s);
+    assert_eq!(reloaded.features(&rows).unwrap(), x);
+}
+
+#[test]
 fn csv_describe() {
     let d = describe(&parse("a,b\n1,x\n2,y\n,x\n3,z\n4,w\n5,v\n")).unwrap();
     assert_eq!(d[0], tabicl_anywhere::csv::ColumnInfo { name: "a".into(), numeric: true, distinct: 5, missing: 1, examples: vec!["1".into(), "2".into(), "3".into(), "4".into()] });
