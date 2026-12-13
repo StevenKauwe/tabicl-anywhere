@@ -130,6 +130,7 @@ for (const sep of ["\n", "\t", "\r"]) {
     const query = 'site\n"north' + sep + 'annex"\nsouth\nnorth\nwest\n';
     const { x } = await ask("features", { schema: t.schema, text: query });
     check(t.x.join() === "0,1" && x.join() === "0,1,-1,-1", 'quoted ' + JSON.stringify(sep) + ' category ranks survive stored schema (' + (regression ? "regression" : "classification") + ")");
+    check(app.schemaFeatureNames(t.schema).join() === "site", "Predict lists site when only a category contains " + JSON.stringify(sep) + " (" + (regression ? "regression" : "classification") + ")");
   }
 }
 {
@@ -137,6 +138,34 @@ for (const sep of ["\n", "\t", "\r"]) {
   const { x } = await ask("features", { schema: old, text: "site\nnorth\\nannex\nsouth\nwest\n" });
   const t = await ask("table", { text: "y,site\n0,north\\nannex\n1,south\n", target: "y", regression: false, estimators: 2 });
   check(t.schema === old && x.join() === "0,1,-1", "legacy saved schemas preserve literal backslashes and original bytes");
+}
+
+{
+  // The names displayed by the app must also form a valid CSV header for the Worker that made the schema.
+  const site = 'room, "east"\nwall', path = "path\\nsize", floor = "floor\tcode", tag = "tag\rvalue", end = "end\\";
+  const keys = ["y", path, site, floor, tag, end];
+  const { text } = app.rowsToPredict(keys, [[0, "10", "north", "21", "31", "41"], [1, "11", "south", "22", "32", "42"]], -1);
+  const t = await ask("table", { text, target: "y", regression: false, estimators: 1 });
+  const columns = app.schemaFeatureNames(t.schema);
+  const expected = [site, path, floor, tag, end];
+  check(t.schema.startsWith("v2-target\t") && JSON.stringify(columns) === JSON.stringify(expected), "Predict's names unescape v2 fields in model order, including quotes and literal backslashes");
+  const query = app.rowsToPredict(columns, [["south", "11", "22", "32", "42"]], -1).text;
+  const { x } = await ask("features", { schema: t.schema, text: query });
+  check(x.join() === "1,11,22,32,42", "the displayed v2 names round-trip through the page's CSV quoting and actual Worker");
+}
+{
+  const old = "target\ty\r\ncat\tsite,old\tnorth\tsouth\r\nnum\tliteral\\nsize\r\n";
+  const columns = app.schemaFeatureNames(old);
+  const { text } = app.rowsToPredict(columns, [["south", "3"]], -1);
+  const { x } = await ask("features", { schema: old, text });
+  check(JSON.stringify(columns) === JSON.stringify(["site,old", "literal\\nsize"]) && x.join() === "1,3", "Predict's legacy decoder keeps literal escapes and parses CRLF record endings");
+}
+{
+  const v2 = "v2-target\ty\r\nnum\tignored\r\nv2-num\tunknown\\q\\\r\n";
+  const columns = app.schemaFeatureNames(v2);
+  const { text } = app.rowsToPredict(columns, [["3"]], -1);
+  const { x } = await ask("features", { schema: v2, text });
+  check(columns.length === 1 && columns[0] === "unknown\\q\\" && x.join() === "3", "Predict follows the v2 record marker and preserves unknown and trailing escapes");
 }
 
 // 3a. a table with text columns and empty cells: the page's path against the command line on the same file

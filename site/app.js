@@ -723,6 +723,22 @@ export function rowsToPredict(header, rows, target) {
   return { text: [keep(header), ...rows.map(keep)].join("\n") + "\n", actual: rows.map((r) => r[target] ?? "") };
 }
 
+/** Feature names from the fitted schema, using the same record and escape rules as Schema::from_text in src/csv.rs. */
+export function schemaFeatureNames(schema) {
+  const escaped = schema.startsWith("v2-target\t");
+  const num = escaped ? "v2-num\t" : "num\t", cat = escaped ? "v2-cat\t" : "cat\t";
+  const escapes = { "\\": "\\", t: "\t", n: "\n", r: "\r" };
+  const names = [];
+  for (const line of schema.split(/\r?\n/)) {
+    if (!line.startsWith(num) && !line.startsWith(cat)) continue;
+    const end = line.indexOf("\t", num.length);
+    const name = line.slice(num.length, end < 0 ? line.length : end);
+    // Decode just the name, not the potentially large list of category values. Legacy names are literal.
+    names.push(escaped ? name.replace(/\\([\\tnr])/g, (_, c) => escapes[c]) : name);
+  }
+  return names;
+}
+
 // =====================================================================================================
 // The page
 // =====================================================================================================
@@ -1231,7 +1247,7 @@ function startPage() {
   function showPredictTarget() {
     const m = chosenModel();
     $("predict-with").textContent = m ? `Using "${m.name}".` : "Choose a fitted model above, or fit one first.";
-    const cols = m ? m.schema.split("\n").filter((l) => /^(num|cat)\t/.test(l)).map((l) => l.split("\t")[1]) : [];
+    const cols = m ? schemaFeatureNames(m.schema).map(csvCell) : [];
     $("predict-columns").textContent = m ? `The rows need a header line and these columns, in any order: ${cols.join(", ")}. Extra columns are ignored.` : "";
     $("new-rows").placeholder = m ? `${cols.join(",")}\n(one row per line)` : "Paste rows here, header line first";
     $("predict").disabled = state.busy || !m;
