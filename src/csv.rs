@@ -9,6 +9,14 @@ fn bad(msg: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
 }
 
+// Row numbers count parsed CSV records (header = 1), not physical lines inside a quoted field.
+fn check_widths(body: &[Vec<String>], width: usize) -> io::Result<()> {
+    if let Some((i, r)) = body.iter().enumerate().find(|(_, r)| r.len() != width) {
+        return Err(bad(format!("row {} has {} fields, the header has {}", i + 2, r.len(), width)));
+    }
+    Ok(())
+}
+
 /// Split CSV text into rows of fields. Handles quoted fields with doubled quotes; a field may contain newlines.
 pub fn parse(text: &str) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
@@ -89,9 +97,7 @@ impl Schema {
         let head = rows.first().ok_or_else(|| bad("empty table".into()))?;
         let ti = head.iter().position(|h| h.trim() == target).ok_or_else(|| bad(format!("no column named {target}; columns are {head:?}")))?;
         let body = &rows[1..];
-        if let Some((i, r)) = body.iter().enumerate().find(|(_, r)| r.len() != head.len()) {
-            return Err(bad(format!("row {} has {} fields, the header has {}", i + 2, r.len(), head.len())));
-        }
+        check_widths(body, head.len())?;
         // labels: sorted as numbers if they all are numbers, as text otherwise
         let mut labels: Vec<String> = body.iter().map(|r| r[ti].trim().to_string()).collect();
         if labels.iter().any(|l| missing(l)) {
@@ -113,7 +119,7 @@ impl Schema {
             }
         }
         let schema = Schema { target: target.to_string(), labels, columns: cats.into_iter().chain(nums).map(|(_, n, c)| (n, c)).collect() };
-        let x = schema.features(rows)?;
+        let x = schema.encode_rectangular(head, body)?;
         let y = body.iter().map(|r| schema.labels.iter().position(|l| l == r[ti].trim()).unwrap()).collect();
         Ok((schema, x, y))
     }
@@ -136,13 +142,21 @@ impl Schema {
     }
 
     /// Features (`[rows][columns]`) of a table with a header, by column name; the target column need not be there.
+    /// Each record must have the header's field count; leave a cell empty to mark a missing value.
     pub fn features(&self, rows: &[Vec<String>]) -> io::Result<Vec<f64>> {
         let head = rows.first().ok_or_else(|| bad("empty table".into()))?;
+        let body = &rows[1..];
+        check_widths(body, head.len())?;
+        self.encode_rectangular(head, body)
+    }
+
+    // Only called after check_widths, before allocating an encoded matrix.
+    fn encode_rectangular(&self, head: &[String], body: &[Vec<String>]) -> io::Result<Vec<f64>> {
         let at: Vec<usize> = self.columns.iter().map(|(n, _)| head.iter().position(|h| h.trim() == n).ok_or_else(|| bad(format!("the table has no column named {n}")))).collect::<io::Result<_>>()?;
-        let mut x = Vec::with_capacity((rows.len() - 1) * at.len());
-        for (i, r) in rows[1..].iter().enumerate() {
+        let mut x = Vec::with_capacity(body.len() * at.len());
+        for (i, r) in body.iter().enumerate() {
             for (&j, (name, cats)) in at.iter().zip(&self.columns) {
-                let cell = r.get(j).map(|s| s.trim()).unwrap_or("");
+                let cell = r[j].trim();
                 x.push(match cats {
                     Some(c) => c.binary_search_by(|v| v.as_str().cmp(cell)).map(|k| k as f64).unwrap_or(-1.0),
                     None if missing(cell) => f64::NAN,
@@ -171,9 +185,7 @@ pub struct ColumnInfo {
 pub fn describe(rows: &[Vec<String>]) -> io::Result<Vec<ColumnInfo>> {
     let head = rows.first().ok_or_else(|| bad("the table is empty".into()))?;
     let body = &rows[1..];
-    if let Some((i, r)) = body.iter().enumerate().find(|(_, r)| r.len() != head.len()) {
-        return Err(bad(format!("row {} has {} fields, the header has {}", i + 2, r.len(), head.len())));
-    }
+    check_widths(body, head.len())?;
     for (j, name) in head.iter().enumerate() {
         if head[..j].iter().any(|h| h.trim() == name.trim()) {
             return Err(bad(format!("two columns are both named '{}'; column names must differ", name.trim())));
