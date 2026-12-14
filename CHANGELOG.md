@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format follows
   browser is given the fastest one it accepts and downloads only that one.
 - On phones and tablets that do not report their memory the page runs at most two workers, to stay within what
   the browser allows a page.
+- Refuse prediction CSV records that have a different field count than their header rather than shifting values
+  or silently filling a short record. Keep commas for empty cells and quote values that contain commas or newlines.
 
 ## [0.1.0] - 2026-10-14
 

@@ -215,6 +215,23 @@ for (const name of ["table-b", "table-a"]) {
   check(Math.abs(est * entry.members / entry.bytes - 1) < 0.02, `reg-a: stored size estimated ${app.formatBytes(est * entry.members)}, actual ${app.formatBytes(entry.bytes)}`);
 }
 
+// Prediction records must match their own header, rather than silently shifting or padding named fields.
+for (const regression of [false, true]) {
+  const t = await ask("table", { text: 'target,site,size\n0,"north,123",10\n1,north,123\n', target: "target", regression, estimators: 1 });
+  const kind = regression ? "regression" : "classification";
+  for (const [text, message] of [
+    ["site,size\nnorth,123,10\n", "row 2 has 3 fields, the header has 2"],
+    ["site,size\nnorth\n", "row 2 has 1 fields, the header has 2"],
+    ['size,notes,site\n10,"keep,\nline","north,123"\n10,north\n', "row 3 has 2 fields, the header has 3"],
+  ]) {
+    const err = await ask("features", { schema: t.schema, text }).then(() => null, (e) => e);
+    check(err && !err.fatal && err.message.includes(message), "a bad prediction record is refused (" + kind + "): " + message);
+  }
+  const { x } = await ask("features", { schema: t.schema, text: 'size,notes,site\n10,"keep,\nline","north,123"\n,,west\n' });
+  check(x.length === 4 && x[0] === 1 && x[1] === 10 && x[2] === -1 && Number.isNaN(x[3]),
+    "well-formed prediction CSV keeps quoted categories, named extras, column reordering, unseen categories and empty cells (" + kind + ")");
+}
+
 // ---- 4. the pool of workers (Node worker threads standing in for Web Workers) ------------------------------
 const makeWorker = () => {
   const w = new Worker(path.join(root, "tools/node-worker.mjs"), { workerData: { wasm: wasmPath, script: pathToFileURL(path.join(root, "site/worker.js")).href } });

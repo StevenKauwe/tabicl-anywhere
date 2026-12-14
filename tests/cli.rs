@@ -128,6 +128,36 @@ fn regression_from_the_command_line() {
 }
 
 #[test]
+fn predict_rejects_ragged_csv_without_changing_valid_inputs() {
+    let d = Dir::new();
+    ok(&["convert", root().join("tests/data/tiny-clf.ckpt").to_str().unwrap(), &d.p("w.tirs")]);
+    std::fs::write(d.p("train.csv"), "target,site,size\n0,\"north,123\",10\n1,north,123\n").unwrap();
+    ok(&["fit", &d.p("w.tirs"), &d.p("train.csv"), "--target", "target", &d.p("fit.tirs"), "--estimators", "1"]);
+
+    let query = d.p("query.csv");
+    let w = d.p("w.tirs");
+    let fitted = d.p("fit.tirs");
+    let args = ["predict", &w, &fitted, &query];
+    std::fs::write(&query, "site,size\n\"north,123\",10\n").unwrap();
+    let quoted = ok(&args);
+    assert_eq!(quoted.lines().count(), 2);
+    std::fs::write(&query, "size,notes,site\n10,\"keep,\nline\",\"north,123\"\n").unwrap();
+    assert_eq!(ok(&args), quoted, "reordering and a named extra column with a newline are allowed");
+    std::fs::write(&query, "site,size\nnorth,\n").unwrap();
+    assert_eq!(ok(&args).lines().count(), 2, "an explicit empty cell is still accepted");
+    for (csv, error) in [
+        ("site,size\nnorth,123,10\n", "row 2 has 3 fields, the header has 2"),
+        ("site,size\nnorth\n", "row 2 has 1 fields, the header has 2"),
+        ("size,notes,site\n10,\"keep,\nline\",\"north,123\"\n10,north\n", "row 3 has 2 fields, the header has 3"),
+    ] {
+        std::fs::write(&query, csv).unwrap();
+        let out = run(&args);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(error), "{out:?}");
+    }
+}
+
+#[test]
 fn split_and_join() {
     let d = Dir::new();
     let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();

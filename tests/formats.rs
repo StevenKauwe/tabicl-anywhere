@@ -505,10 +505,12 @@ fn csv_schema_edges() {
     // features of new tables
     assert!(s.features(&parse("t,n\nb,1\n")).unwrap_err().to_string().contains("no column named gone"));
     assert!(s.features(&parse("t,n,gone\nb,one,1\n")).unwrap_err().to_string().contains("'one' is not a number"));
-    let f = s.features(&parse("gone,n,t,extra\n,,zzz,1\n \n")).unwrap();
+    let f = s.features(&parse("gone,n,t,extra\n,,zzz,1\n ,,,\n")).unwrap();
     assert_eq!(f[0], -1.0, "an unseen category");
     assert!(f[1].is_nan() && f[2].is_nan());
-    assert!(f[3..].iter().all(|v| v.is_nan() || *v == -1.0), "a short row: its missing cells are missing");
+    assert_eq!(f.len(), 6);
+    assert!(f[3..].iter().all(|v| v.is_nan() || *v == -1.0), "explicit empty cells remain missing");
+    assert_eq!(s.features(&parse("gone,n,t,extra\n,,zzz,1\n \n")).unwrap_err().to_string(), "row 3 has 1 fields, the header has 4");
     assert!(s.features(&[]).is_err());
 }
 
