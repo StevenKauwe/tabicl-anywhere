@@ -138,7 +138,25 @@ impl Schema {
     /// Features (`[rows][columns]`) of a table with a header, by column name; the target column need not be there.
     pub fn features(&self, rows: &[Vec<String>]) -> io::Result<Vec<f64>> {
         let head = rows.first().ok_or_else(|| bad("empty table".into()))?;
-        let at: Vec<usize> = self.columns.iter().map(|(n, _)| head.iter().position(|h| h.trim() == n).ok_or_else(|| bad(format!("the table has no column named {n}")))).collect::<io::Result<_>>()?;
+        let fail = |n: &str| bad(format!("the table has no column named {n}"));
+        // Ordinary schemas are cheaper to scan. Index once when enough of a wide header is actually used.
+        let at: Vec<usize> = if self.columns.len() >= 256 && self.columns.len() >= head.len().div_ceil(4) {
+            // Keep the first matching header position, including after trimming and with duplicates.
+            let mut names: Vec<(&str, usize)> = head.iter().enumerate().map(|(j, raw)| (raw.trim(), j)).collect();
+            names.sort_unstable();
+            self.columns
+                .iter()
+                .map(|(n, _)| {
+                    let k = names.partition_point(|(label, _)| *label < n.as_str());
+                    match names.get(k) {
+                        Some(&(label, j)) if label == n => Ok(j),
+                        _ => Err(fail(n)),
+                    }
+                })
+                .collect::<io::Result<_>>()?
+        } else {
+            self.columns.iter().map(|(n, _)| head.iter().position(|h| h.trim() == n).ok_or_else(|| fail(n))).collect::<io::Result<_>>()?
+        };
         let mut x = Vec::with_capacity((rows.len() - 1) * at.len());
         for (i, r) in rows[1..].iter().enumerate() {
             for (&j, (name, cats)) in at.iter().zip(&self.columns) {
@@ -199,6 +217,45 @@ pub fn describe(rows: &[Vec<String>]) -> io::Result<Vec<ColumnInfo>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_header_keeps_schema_order_first_trimmed_match_and_short_rows() {
+        // Use a legacy stored schema, including a categorical column first, as a reloaded model would.
+        let width = 256;
+        let mut stored = String::from("target\ty\nlabel\tno\nlabel\tyes\ncat\tkind\tblue, dark\tred\n");
+        for j in (1..width).rev() {
+            stored.push_str(&format!("num\tcolumn_{j}\n"));
+        }
+        let schema = Schema::from_text(&stored);
+        let mut header = vec!["\u{2003}column_1\u{a0}".to_string(), " kind ".to_string()];
+        header.extend((1..width).map(|j| format!("column_{j}")));
+        // The leading column_1 is the first match; the ordinary column_1 later in the CSV is ignored.
+        let mut complete = vec!["7777".to_string(), "blue, dark".to_string()];
+        complete.extend((1..width).map(|j| j.to_string()));
+        let ragged = vec!["8".to_string(), "unseen category".to_string()];
+        let mut table = vec![header, complete, ragged];
+        let fast = schema.features(&table).unwrap();
+        assert_eq!(fast.len(), width * 2);
+        assert_eq!(fast[0], 0.0);
+        assert_eq!(fast[1], 255.0);
+        assert_eq!(fast[width - 1], 7777.0);
+        assert_eq!(fast[width], -1.0);
+        assert!(fast[width + 1..2 * width - 1].iter().all(|f| f.is_nan()));
+        assert_eq!(fast[2 * width - 1], 8.0);
+        // More than 4× as many supplied names as used forces the ordinary scan on the same data.
+        table[0].extend((0..4 * width).map(|j| format!("unused_{j}")));
+        let scan = schema.features(&table).unwrap();
+        assert!(fast.iter().zip(scan).all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+
+    #[test]
+    fn wide_header_missing_names_use_schema_order() {
+        let schema = Schema { columns: (0..256).rev().map(|j| (format!("feature_{j}"), None)).collect(), ..Schema::default() };
+        let table = vec![(1..254).map(|j| format!("feature_{j}")).collect(), vec!["not a number".to_string()]];
+        let err = schema.features(&table).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(err.to_string(), "the table has no column named feature_255");
+    }
 
     #[test]
     fn learn_and_reuse() {
