@@ -10,7 +10,22 @@ fn bad(msg: String) -> io::Error {
 }
 
 /// Split CSV text into rows of fields. Handles quoted fields with doubled quotes; a field may contain newlines.
+/// This keeps the permissive behavior for callers that want partial rows. For input validation, use [parse_checked].
 pub fn parse(text: &str) -> Vec<Vec<String>> {
+    scan(text).0
+}
+
+/// Parse CSV like [parse], but reject a quoted field that is still open at the end of the input.
+/// The error's row counts CSV records, not physical lines inside quotes, and skips empty records.
+pub fn parse_checked(text: &str) -> io::Result<Vec<Vec<String>>> {
+    let (rows, open_quote_row) = scan(text);
+    match open_quote_row {
+        Some(row) => Err(bad(format!("row {row}: unterminated quoted field"))),
+        None => Ok(rows),
+    }
+}
+
+fn scan(text: &str) -> (Vec<Vec<String>>, Option<usize>) {
     let mut rows = Vec::new();
     let (mut row, mut field, mut quoted) = (Vec::new(), String::new(), false);
     let mut chars = text.chars().peekable();
@@ -30,12 +45,14 @@ pub fn parse(text: &str) -> Vec<Vec<String>> {
             _ => field.push(c),
         }
     }
+    // Count only completed nonempty records before assigning a number to the pending record.
+    rows.retain(|r| !(r.len() == 1 && r[0].is_empty()));
+    let open_quote_row = quoted.then_some(rows.len() + 1);
     if !field.is_empty() || !row.is_empty() {
         row.push(field);
         rows.push(row);
     }
-    rows.retain(|r| !(r.len() == 1 && r[0].is_empty()));
-    rows
+    (rows, open_quote_row)
 }
 
 fn missing(s: &str) -> bool {
@@ -199,6 +216,27 @@ pub fn describe(rows: &[Vec<String>]) -> io::Result<Vec<ColumnInfo>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_csv_reports_logical_row_for_an_open_quote_at_eof() {
+        for (text, row) in [("a,b\n1,\"2", 2), ("a,b\r\n1,\"two\r\nlines\"\r\n\r\n2,\"open\r\n", 3), ("a,b\n1,\"two \"\"quoted\"\" words", 2), ("a,\"b", 1), ("\"", 1)] {
+            let error = parse_checked(text).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(error.to_string(), format!("row {row}: unterminated quoted field"));
+        }
+        // The pre-existing public parser still returns partial rows.
+        assert_eq!(parse("a,b\n1,\"2"), [vec!["a", "b"], vec!["1", "2"]]);
+    }
+
+    #[test]
+    fn checked_csv_keeps_complete_quotes_and_missing_cells() {
+        let text = "a,b\r\n1,\"two\r\nlines\"\r\n\r\n2,\"a,\"\"b\"\"\"\r\n3,";
+        let rows = parse_checked(text).unwrap();
+        assert_eq!(rows, [vec!["a", "b"], vec!["1", "two\r\nlines"], vec!["2", "a,\"b\""], vec!["3", ""]]);
+        assert_eq!(rows, parse(text));
+        assert_eq!(parse_checked("a\n\"\"\"\"").unwrap(), [vec!["a"], vec!["\""]]);
+        assert_eq!(parse_checked("a\n\"\"").unwrap(), [vec!["a"]]);
+    }
 
     #[test]
     fn learn_and_reuse() {
