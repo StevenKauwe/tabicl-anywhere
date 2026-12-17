@@ -112,6 +112,27 @@ fn convert_fit_predict_seal() {
 }
 
 #[test]
+fn csv_files_reject_an_unterminated_quote_without_saving_a_fit() {
+    let d = Dir::new();
+    ok(&["convert", root().join("tests/data/tiny-clf.ckpt").to_str().unwrap(), &d.p("w.tirs")]);
+    std::fs::write(d.p("train.csv"), "y,site,size\n0,\"north, annex\",10\n1,south,123").unwrap();
+    std::fs::write(d.p("bad-train.csv"), "y,site,size\n0,\"north, annex\",10\n1,south,\"123").unwrap();
+    // On the permissive path the row has the correct width and the last cell parses as 123.
+    let error = fails(&["fit", &d.p("w.tirs"), &d.p("bad-train.csv"), "--target", "y", &d.p("bad.tirs")]);
+    assert!(error.contains("row 3: unterminated quoted field"), "{error}");
+    assert!(!Path::new(&d.p("bad.tirs")).exists());
+    ok(&["fit", &d.p("w.tirs"), &d.p("train.csv"), "--target", "y", &d.p("m.tirs"), "--estimators", "2"]);
+    let query = "note,site,size\r\n\"two\r\nlines\",south,123\r\n\r\nnext,south,";
+    std::fs::write(d.p("bad-query.csv"), format!("{query}\"123")).unwrap();
+    let fail = run(&["predict", &d.p("w.tirs"), &d.p("m.tirs"), &d.p("bad-query.csv")]);
+    assert!(!fail.status.success() && fail.stdout.is_empty());
+    let error = String::from_utf8(fail.stderr).unwrap();
+    assert!(error.contains("row 3: unterminated quoted field"), "{error}");
+    std::fs::write(d.p("query.csv"), format!("{query}\"123\"")).unwrap();
+    assert_eq!(ok(&["predict", &d.p("w.tirs"), &d.p("m.tirs"), &d.p("query.csv")]).lines().count(), 3);
+}
+
+#[test]
 fn regression_from_the_command_line() {
     let d = Dir::new();
     ok(&["convert", root().join("tests/data/tiny-reg.ckpt").to_str().unwrap(), &d.p("r.tirs")]);

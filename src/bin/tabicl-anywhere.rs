@@ -241,7 +241,7 @@ fn main() -> std::io::Result<()> {
             );
         }
         Some("fit") => {
-            use tabicl_anywhere::csv::{parse, Schema};
+            use tabicl_anywhere::csv::{parse_checked, Schema};
             use tabicl_anywhere::table::{fit_classifier_with, ClassifierOpts};
             let target = flag(&args, "--target").expect("--target COLUMN");
             let pos: Vec<&String> = {
@@ -264,7 +264,7 @@ fn main() -> std::io::Result<()> {
             let [weights, train, out] = pos[..] else { panic!("fit WEIGHTS train.csv --target COLUMN model.tirs") };
             let t0 = Instant::now();
             let m = Model::load(&Bundle::open(weights)?, Load::Fit)?;
-            let table = parse(&std::fs::read_to_string(train)?);
+            let table = parse_checked(&std::fs::read_to_string(train)?)?;
             if m.max_classes == 0 {
                 // regression weights: the target is a number
                 let (schema, x, y) = Schema::learn_numeric(&table, &target)?;
@@ -306,7 +306,7 @@ fn main() -> std::io::Result<()> {
             );
         }
         Some("predict") => {
-            use tabicl_anywhere::csv::{parse, Schema};
+            use tabicl_anywhere::csv::{parse_checked, Schema};
             use tabicl_anywhere::table::Classifier;
             let resident = args.iter().any(|a| a == "--resident");
             let wb = Bundle::open(&args[1])?;
@@ -314,7 +314,7 @@ fn main() -> std::io::Result<()> {
             let mut w = if resident { IclWeights::Resident } else { IclWeights::Streamed { bundle: wb, buf: Vec::new() } };
             let cb = open_model(&args[2], &args)?;
             let schema = Schema::from_text(&String::from_utf8_lossy(&cb.bytes("table/schema")?));
-            let x = schema.features(&parse(&std::fs::read_to_string(&args[3])?))?;
+            let x = schema.features(&parse_checked(&std::fs::read_to_string(&args[3])?)?)?;
             let n = x.len() / schema.columns.len().max(1);
             let mut opts = PredictOpts { rows_per_pass: 256, ..Default::default() };
             if let Some(v) = flag(&args, "--key-threads") {

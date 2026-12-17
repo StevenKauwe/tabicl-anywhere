@@ -6,11 +6,28 @@
 // with tools/build-wasm.sh.
 //
 // Usage: node tools/test-wasm.cjs [simd|relaxed|scalar]     (which build of the engine; default simd)
-const fs = require("fs"), path = require("path");
+const fs = require("fs"), path = require("path"), assert = require("node:assert/strict");
 const build = process.argv[2] || "simd";
 if (!["simd", "relaxed", "scalar"].includes(build)) { console.error(`unknown build ${build}: simd, relaxed or scalar`); process.exit(2); }
-const { Weights, combineProba, defaultTemperature, toBundle, calibrate, memoryBytes } = require(`../pkg/node-${build}/tabicl_anywhere_wasm.js`);
+const { Weights, combineProba, defaultTemperature, toBundle, calibrate, memoryBytes, Table, describeCsv, featuresFromCsv } = require(`../pkg/node-${build}/tabicl_anywhere_wasm.js`);
 console.log(`engine build: ${build}`);
+{
+  const train = 'y,site,size\n0,"north, annex",10\n1,south,123';
+  const table = new Table(train, "y", false);
+  try {
+    assert.throws(() => describeCsv('x,site\n1,"east'), { message: "row 2: unterminated quoted field" });
+    const bad = train.slice(0, -3) + '"123';
+    for (const regression of [false, true]) {
+      assert.throws(() => new Table(bad, "y", regression), { message: "row 3: unterminated quoted field" });
+    }
+    const query = 'note,site,size\r\n"two\r\nlines",south,123\r\n\r\nnext,"north, annex",';
+    assert.throws(() => featuresFromCsv(table.schema, query + '"123'), { message: "row 3: unterminated quoted field" });
+    assert.deepEqual(Array.from(featuresFromCsv(table.schema, query + '"123"')), [1, 123, 0, 123]);
+  } finally {
+    table.free();
+  }
+  console.log("CSV: unterminated quotes rejected in describe, fit and predict; complete quotes still work");
+}
 const root = path.join(__dirname, "..");
 const fx = path.join(root, "fixtures"), small = path.join(root, "tests", "data");
 const full = fs.existsSync(path.join(fx, "classifier-v2.tirs"));
